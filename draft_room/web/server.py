@@ -1,9 +1,12 @@
 """Run the local Draft Room web app with python app.py."""
 
 import argparse
+from concurrent.futures import ProcessPoolExecutor
+from contextlib import nullcontext
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
+from multiprocessing import get_context
 import re
 from secrets import token_urlsafe
 import sqlite3
@@ -17,7 +20,9 @@ from draft_room.domain.state import chat_moves, default_state, transition, valid
 from draft_room.domain.tournament_patches import LCS_PATCHES
 from draft_room.grid.history import status
 from draft_room.grid.lane_scouting import LANE_FILE, load_roles
+from draft_room.grid.macro_scouting import MACRO_FILE, load_macro_scouting
 from draft_room.grid.scouting import SCOUT_FILE, load_scouting
+from draft_room.grid.team_directory import team_directory
 from draft_room.paths import GRID_DB, ROOT, RUNTIME
 from draft_room.web.chatgpt import AccountError, Accounts
 
@@ -26,18 +31,20 @@ COOKIE = "draft_room_session"
 ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javascript"),
           "/styles.css": ("styles.css", "text/css"),
           **{f"/draft/{name}.mjs": (f"draft/{name}.mjs", "text/javascript")
-             for name in ("board", "recommendations", "settings", "shared")},
+             for name in ("board", "macro", "recommendations", "settings", "shared")},
           **{f"/roles/{role.lower()}.png": (f"roles/{role.lower()}.png", "image/png") for role in ROLES}}
 
 
 class App:
-    def __init__(self, origin, offline=False, runtime=RUNTIME, grid_path=GRID_DB):
+    def __init__(self, origin, offline=False, runtime=RUNTIME, grid_path=GRID_DB, *, analysis_executor=None):
         self.origin = origin
         self.host = urlsplit(origin).netloc
         self.grid_path = grid_path
+        self.analysis_executor = analysis_executor
         self.draft_model = load_model(runtime / MODEL_FILE, grid_path)
         self.scouting = load_scouting(runtime / SCOUT_FILE, grid_path)
         self.role_scouting = load_roles(runtime / LANE_FILE, grid_path)
+        self.macro_scouting = load_macro_scouting(runtime / MACRO_FILE, grid_path)
         self.rank_policies = load_ranking(runtime / RANK_FILE, grid_path)
         self.catalog = Catalog(runtime / "champions.json")
         self.accounts = Accounts(runtime / "openai-registration.json", origin)
@@ -50,7 +57,8 @@ class App:
 
     def full_state(self, state):
         analysis = analyze(state, self.catalog, self.grid_path, self.draft_model, self.scouting,
-                           self.rank_policies, self.role_scouting or {})
+                           self.rank_policies, self.role_scouting or {}, executor=self.analysis_executor,
+                           macro_scouting=self.macro_scouting)
         return {**view(state, self.catalog), "analysis": analysis, "report": report(state, analysis, self.catalog)}
 
     def bootstrap(self, browser):
@@ -60,7 +68,8 @@ class App:
         if source["games"]:
             initial["config"]["source"] = "grid"
         return {"champions": self.catalog.rows, "patch": self.catalog.version, "tournamentPatches": LCS_PATCHES,
-                "grid": source, "auth": self.accounts.status(browser), **self.full_state(initial)}
+                "grid": source, "teamDirectory": team_directory(source["teams"], self.grid_path),
+                "auth": self.accounts.status(browser), **self.full_state(initial)}
 
     def draft(self, payload, browser):
         state = validate(payload.get("state"), self.catalog)
@@ -125,7 +134,8 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
         self.send_header("Content-Security-Policy",
-                         "default-src 'self'; img-src 'self' https://ddragon.leagueoflegends.com; "
+                         "default-src 'self'; img-src 'self' https://ddragon.leagueoflegends.com "
+                         "https://static.lolesports.com/teams/ https://pem.lol/api/assets/teams/; "
                          "style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
                          "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         if browser:
@@ -206,10 +216,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--offline", action="store_true", help="Use cached champions and skip the Riot CDN metadata request.")
+    parser.add_argument("--analysis-workers", type=int, choices=(1, 2), default=2,
+                        help="Allow parallel scoring with 2 workers, or use 1 for serial scoring.")
     args = parser.parse_args()
-    with ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
+    pool = (ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"))
+            if args.analysis_workers == 2 else nullcontext())
+    with pool as executor, ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         origin = f"http://127.0.0.1:{server.server_port}"
-        server.app = App(origin, args.offline)
+        server.app = App(origin, args.offline, analysis_executor=executor)
         print(f"Draft Room listening at {origin}", flush=True)
         try:
             server.serve_forever()

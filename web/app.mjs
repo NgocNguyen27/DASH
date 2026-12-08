@@ -1,5 +1,6 @@
 import {$, canApply, gridReadyKey, previousDraftKey, showNotice, storageKey, ui} from "./draft/shared.mjs";
 import {renderBoard, renderDraftScore, renderPool} from "./draft/board.mjs";
+import {renderMacro} from "./draft/macro.mjs";
 import {renderRecommendations, showRecommendation} from "./draft/recommendations.mjs";
 import {bindSettings} from "./draft/settings.mjs";
 
@@ -20,6 +21,7 @@ function render() {
   renderBoard();
   renderPool();
   renderDraftScore();
+  renderMacro();
   renderRecommendations();
 }
 
@@ -122,6 +124,7 @@ async function start() {
     ui.champions = data.champions;
     ui.catalog = new Map(data.champions.map(row=>[row.id,row]));
     ui.grid = data.grid;
+    ui.teams = new Map((data.teamDirectory || []).map(team => [team.name.toLowerCase(), team]));
     ui.patch = data.patch;
     const patchSelect = $("#settingsForm").elements.patch;
     patchSelect.add(new Option("Custom · manual disables", ""));

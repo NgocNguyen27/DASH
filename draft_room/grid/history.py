@@ -13,6 +13,7 @@ import sqlite3
 
 from draft_room.domain.champions import normalize
 from draft_room.domain.state import other
+from draft_room.grid.team_directory import write_team_regions
 from draft_room.paths import GRID_DB
 
 DRAFT_FEED_EVENTS = frozenset((
@@ -255,6 +256,7 @@ def import_grid(root, db_path, selected, max_series):
                     ban_count += has_bans
     finally:
         db.close()
+    write_team_regions(root, db_path)
     return count, ban_count
 
 
@@ -263,9 +265,15 @@ def main():
     parser.add_argument("root", type=Path)
     parser.add_argument("--team", action="append", default=[], help="Filter by team. May be repeated.")
     parser.add_argument("--max-series", type=int, default=40, help="Newest series limit. 0 selects all matches.")
+    parser.add_argument("--team-directory-only", action="store_true",
+                        help="Refresh team regions from the checkout without rewriting match history.")
     args = parser.parse_args()
     if args.max_series < 0:
         parser.error("--max-series must be nonnegative.")
+    if args.team_directory_only:
+        count = write_team_regions(args.root.resolve(), GRID_DB)
+        print(f"Refreshed regions for {count} teams.")
+        return
     count, ban_count = import_grid(args.root.resolve(), GRID_DB, args.team, args.max_series)
     print(f"Imported {count} games ({ban_count} with complete ban logs) into {GRID_DB}.")
 

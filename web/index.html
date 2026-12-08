@@ -74,6 +74,10 @@
             <p id="matchOutlookNote" class="score-note"></p>
           </section>
         </section>
+        <section id="macroStrategy" class="card macro-strategy" aria-labelledby="macroTitle" hidden>
+          <h2 id="macroTitle">Game plan</h2>
+          <div id="macroContent"></div>
+        </section>
         <section id="fearlessTray" class="fearless-tray" aria-label="Champions locked by Fearless Draft" hidden></section>
         <section class="card pool">
           <div class="pool-head">
@@ -119,14 +123,14 @@
     </div>
     <div id="recommendationEvidence"></div>
   </dialog>
-  <dialog id="settingsDialog">
+  <dialog id="settingsDialog" aria-labelledby="settingsTitle">
     <form id="settingsForm">
-      <header class="dialog-head"><div><h2>Match settings</h2><p>Choose the teams and tournament rules for this rehearsal.</p></div><button type="button" class="button ghost close-dialog" aria-label="Close settings">×</button></header>
+      <header class="dialog-head"><div><h2 id="settingsTitle">Match settings</h2><p>Choose the teams and tournament rules for this rehearsal.</p></div><button type="button" class="button ghost close-dialog" aria-label="Close settings">×</button></header>
       <div class="form-grid">
-        <label id="demoTeamField">Our team<input name="team" list="teamOptions" maxlength="60" required></label>
-        <label id="demoOpponentField">Opponent<input name="opponent" list="teamOptions" maxlength="60" required></label>
-        <label id="gridTeamField" hidden>Our team<select name="gridTeam" required disabled></select></label>
-        <label id="gridOpponentField" hidden>Opponent<select name="gridOpponent" required disabled></select></label>
+        <label>Our team<span class="team-selector"><span id="gridTeamLogo" aria-hidden="true"></span><select name="gridTeam" required></select></span></label>
+        <label>Opponent<span class="team-selector"><span id="gridOpponentLogo" aria-hidden="true"></span><select name="gridOpponent" required></select></span></label>
+        <label id="demoTeamField" hidden>Custom team name<input name="team" maxlength="60" required disabled></label>
+        <label id="demoOpponentField" hidden>Custom opponent name<input name="opponent" maxlength="60" required disabled></label>
         <label>Our map side<select name="side"><option value="blue">Blue</option><option value="red">Red</option></select></label>
         <label>First draft pick<select name="first"><option value="blue">Blue side</option><option value="red">Red side</option></select></label>
         <label>Series format<select name="format"><option value="1">Best of 1</option><option value="3">Best of 3</option><option value="5">Best of 5</option></select></label>
@@ -139,7 +143,6 @@
         <label class="full">Planned pick to protect <span class="muted">(optional)</span><input name="plannedPick" placeholder="Champion name"></label>
         <label class="full">Event-disabled champions <span class="muted">(optional)</span><input name="disabled" placeholder="Champion names, separated by commas"></label>
       </div>
-      <datalist id="teamOptions"></datalist>
       <div class="form-error" id="settingsError" role="alert"></div>
       <div class="dialog-foot"><button type="button" class="button ghost" id="resetSeries">New series</button><button type="submit" class="button accent">Save settings</button></div>
     </form>

@@ -5,10 +5,10 @@ from draft_room.domain.champions import CARRY, ENGAGE, FRONTLINE, MAGIC, PAIRING
 EDGE_SCALE = 2.0
 
 
-def role_assignments(picks, catalog):
+def role_assignments(picks, catalog, *, role_lookup=None):
     assignments = {frozenset()}
     for champion in picks:
-        roles = catalog.by_id.get(champion, {}).get("roles", [])
+        roles = role_lookup(champion) if role_lookup else catalog.by_id.get(champion, {}).get("roles", [])
         assignments |= {used | {role} for used in assignments for role in roles if role not in used}
     return assignments
 

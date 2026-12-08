@@ -1,4 +1,4 @@
-import {$, champName, escapeHtml, normalize, portrait, roleIcon, titleCase, ui} from "./shared.mjs";
+import {$, champName, escapeHtml, normalize, portrait, roleIcon, teamLogo, titleCase, ui} from "./shared.mjs";
 
 function boardSides() {
   const {state, finished} = ui.result;
@@ -102,8 +102,11 @@ export function renderBoard() {
       .filter(([, lane]) => lane.lowSupport)
       .map(([cid, lane]) => '<span title="' + escapeHtml(lane.lowSupport) + '">' + escapeHtml(lane.role + " · " + champName(cid)) + '</span>');
     const sideLabel = choiceTurn ? "Side pending" : titleCase(side) + " side" + (sides.first === side ? " · First pick" : "");
-    panel.innerHTML = '<div class="team-label"><div><span class="side-label">' + sideLabel + '</span><h2>' + escapeHtml(teamName(side))
-      + '</h2></div><span>' + label + ' · ' + count + (count === 1 ? ' win' : ' wins') + '</span></div>'
+    const name = teamName(side);
+    panel.innerHTML = '<div class="team-label"><div class="team-identity">' + teamLogo(name)
+      + '<div class="team-name"><span class="side-label">' + sideLabel + '</span><h2 title="'
+      + escapeHtml(name) + '">' + escapeHtml(name) + '</h2></div></div><span>'
+      + label + ' · ' + count + (count === 1 ? ' win' : ' wins') + '</span></div>'
       + '<div class="picks" aria-label="Picks">' + renderSlots(side, "pick") + '</div>'
       + '<div class="ban-row"><span>BANS</span><div class="bans">' + renderSlots(side, "ban") + '</div></div>'
       + (plans.length ? '<p class="sample comp-plans">' + escapeHtml(plans.join(" · ")) + '</p>' : "")

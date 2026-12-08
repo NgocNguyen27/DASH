@@ -3,7 +3,7 @@ export const storageKey = "draft-room-state-v2";
 export const previousDraftKey = "draft-room-state-v1";
 export const gridReadyKey = "draft-room-grid-ready";
 export const ui = {
-  result: null, champions: [], catalog: new Map(), grid: {games: 0, teams: []},
+  result: null, champions: [], catalog: new Map(), grid: {games: 0, teams: []}, teams: new Map(),
   role: "All", busy: false,
 };
 
@@ -37,6 +37,18 @@ export function portrait(id) {
   const label = champName(id);
   if (row?.image) return '<img src="' + escapeHtml(row.image) + '" alt="" loading="lazy" decoding="async" data-initial="' + escapeHtml(label.slice(0,2)) + '">';
   return '<span class="initial">' + escapeHtml(label.slice(0,2)) + "</span>";
+}
+
+export function teamLogo(name) {
+  const words = name.trim().split(/\s+/);
+  const initials = words.length > 1
+    ? words.slice(0, 2).map(word => Array.from(word)[0]).join("")
+    : Array.from(words[0]).slice(0, 2).join("");
+  const logo = ui.teams.get(name.toLowerCase())?.logo;
+  const mark = logo
+    ? '<img src="' + escapeHtml(logo) + '" alt="" decoding="async" data-initial="' + escapeHtml(initials) + '">'
+    : '<span class="initial">' + escapeHtml(initials || "–") + '</span>';
+  return '<span class="team-logo" aria-hidden="true">' + mark + '</span>';
 }
 
 export function roleIcon(role, hint) {

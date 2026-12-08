@@ -1,18 +1,49 @@
-import {$, champName, escapeHtml, normalize, showNotice, ui} from "./shared.mjs";
+import {$, champName, normalize, showNotice, teamLogo, ui} from "./shared.mjs";
 
-function updateTeamFields(form, copySelection = false) {
+const teamFields = [["team", "Team"], ["opponent", "Opponent"]];
+const customTeam = ":custom";
+const otherTeams = "Other teams";
+
+function selectedTeam(form, name, suffix) {
+  const choice = form.elements["grid" + suffix].value;
+  return choice === customTeam ? form.elements[name].value : choice;
+}
+
+function updateTeamField(form, name, suffix) {
+  const custom = form.elements["grid" + suffix].value === customTeam;
+  form.elements[name].disabled = !custom;
+  $("#demo" + suffix + "Field").hidden = !custom;
+  $("#grid" + suffix + "Logo").innerHTML = teamLogo(selectedTeam(form, name, suffix));
+}
+
+function populateTeamChoices(form, currentNames) {
   const usingGrid = form.elements.source.value === "grid" && ui.grid.teams.length > 0;
-  for (const [name, suffix] of [["team", "Team"], ["opponent", "Opponent"]]) {
-    const demo = form.elements[name];
-    const grid = form.elements["grid" + suffix];
-    if (copySelection) {
-      if (usingGrid) grid.value = demo.value;
-      else demo.value = grid.value || demo.value;
+  const names = usingGrid ? ui.grid.teams : Array.from(ui.teams.values(), team => team.name);
+  const alphabetical = (a, b) => a.localeCompare(b, "en", {sensitivity: "base"});
+  const groups = new Map();
+  for (const name of [...names].sort(alphabetical)) {
+    const region = ui.teams.get(name.toLowerCase())?.region || otherTeams;
+    if (!groups.has(region)) groups.set(region, []);
+    groups.get(region).push(name);
+  }
+  const regions = [...groups.keys()].sort((a, b) =>
+    Number(a === otherTeams) - Number(b === otherTeams) || alphabetical(a, b));
+
+  for (const [name, suffix] of teamFields) {
+    const select = form.elements["grid" + suffix];
+    select.replaceChildren(new Option("Choose a team", ""));
+    for (const region of regions) {
+      const group = document.createElement("optgroup");
+      group.label = region;
+      group.append(...groups.get(region).map(team => new Option(team, team)));
+      select.append(group);
     }
-    demo.disabled = usingGrid;
-    grid.disabled = !usingGrid;
-    $("#demo" + suffix + "Field").hidden = usingGrid;
-    $("#grid" + suffix + "Field").hidden = !usingGrid;
+    if (!usingGrid) select.add(new Option("Custom team…", customTeam));
+    const previous = currentNames[name];
+    form.elements[name].value = previous;
+    select.value = names.find(team => team.toLowerCase() === previous.toLowerCase())
+      || (!usingGrid && previous ? customTeam : "");
+    updateTeamField(form, name, suffix);
   }
 }
 
@@ -37,16 +68,7 @@ function openSettings() {
   for (const field of ["comfort","disabled"]) form.elements[field].value = config[field].map(champName).join(", ");
   form.elements.plannedPick.value = config.plannedPick ? champName(config.plannedPick) : "";
   form.elements.fearless.checked = config.fearless;
-  const names = ["Cloud9 Kia", "FlyQuest", "Team Liquid Alienware", "LYON"];
-  $("#teamOptions").innerHTML = names.map(name => '<option value="' + escapeHtml(name) + '"></option>').join("");
-  const gridOptions = '<option value="">Choose a GRID team</option>' + ui.grid.teams
-    .map(name => '<option value="' + escapeHtml(name) + '">' + escapeHtml(name) + '</option>').join("");
-  for (const [field, name] of [["gridTeam", "team"], ["gridOpponent", "opponent"]]) {
-    const select = form.elements[field];
-    select.innerHTML = gridOptions;
-    select.value = ui.grid.teams.find(team => team.toLowerCase() === config[name].toLowerCase()) || "";
-  }
-  updateTeamFields(form);
+  populateTeamChoices(form, config);
   updateDraftSettings(form);
   $("#settingsError").textContent = "";
   $("#settingsDialog").showModal();
@@ -61,6 +83,7 @@ function readChampionList(raw) {
 }
 
 export function bindSettings(operation) {
+  const settings = $("#settingsForm");
   $("#settingsButton").addEventListener("click", openSettings);
   $("#resetSeries").addEventListener("click", ()=>{
     if (!window.confirm("Clear this series and its Fearless history?")) return;
@@ -69,9 +92,17 @@ export function bindSettings(operation) {
       showNotice("New series started.", "info");
     }, $("#settingsError"));
   });
-  $("#settingsForm").elements.source.addEventListener("change", event => updateTeamFields(event.target.form, true));
-  $("#settingsForm").elements.rules.addEventListener("change", event => updateDraftSettings(event.target.form));
-  $("#settingsForm").addEventListener("submit", event=>{
+  settings.elements.source.addEventListener("change", () => {
+    const names = Object.fromEntries(teamFields.map(([name, suffix]) =>
+      [name, selectedTeam(settings, name, suffix) || settings.elements[name].value]));
+    populateTeamChoices(settings, names);
+  });
+  for (const [name, suffix] of teamFields) {
+    settings.elements["grid" + suffix].addEventListener("change", () => updateTeamField(settings, name, suffix));
+    settings.elements[name].addEventListener("input", () => updateTeamField(settings, name, suffix));
+  }
+  settings.elements.rules.addEventListener("change", event => updateDraftSettings(event.target.form));
+  settings.addEventListener("submit", event=>{
     event.preventDefault();
     const form = event.currentTarget;
     const fields = new FormData(form);
@@ -80,11 +111,9 @@ export function bindSettings(operation) {
       for (const field of ["side", "first", "rules", "patch"]) {
         config[field] ??= form.elements[field].value;
       }
-      if (fields.has("gridTeam")) {
-        config.team = fields.get("gridTeam");
-        config.opponent = fields.get("gridOpponent");
-        delete config.gridTeam;
-        delete config.gridOpponent;
+      for (const [name, suffix] of teamFields) {
+        config[name] = selectedTeam(form, name, suffix);
+        delete config["grid" + suffix];
       }
       if (config.team.trim().toLowerCase() === config.opponent.trim().toLowerCase()) {
         throw new Error("Choose two different teams.");

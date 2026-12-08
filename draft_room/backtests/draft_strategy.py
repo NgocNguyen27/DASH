@@ -3,21 +3,27 @@
 import argparse
 from collections import Counter, defaultdict
 from concurrent.futures import ProcessPoolExecutor
-from functools import partial
+from dataclasses import replace
+from functools import cache, partial
 import json
 from pathlib import Path
 
-from draft_room.analysis.coach import (FLEX_REASON_LABELS, flex_candidates, legal_choices, ranked,
-                   recommendation_priority, team_picks)
+from draft_room.analysis.coach import (
+    FLEX_REASON_LABELS, legal_choices, project_option, projected_factors, rank_option, rank_recommendations, ranked,
+    recommendation_candidates, team_picks,
+)
 from draft_room.analysis.draft_strategy import DraftStrategy
 from draft_room.analysis.duo_priority import DuoPlanner
 from draft_room.analysis.fearless_strategy import future_games
-from draft_room.analysis.match_model import grid_database_signature
+from draft_room.analysis.match_model import grid_database_signature, grid_matchup
 from draft_room.analysis.pick_priority import PickPriority
-from draft_room.analysis.ranking_policy import RANK_FILE, SHORTLIST_SIZE, load_ranking, rank_components, rank_key, shortlist_priority
+from draft_room.analysis.ranking_policy import (
+    RANK_FILE, SHORTLIST_SIZE, load_ranking, projections_affect_rank, rank_components, rank_key, shortlist_priority,
+)
 from draft_room.artifacts import save_json
 from draft_room.backtests.archive import archive
-from draft_room.backtests.recommendations import prepare
+from draft_room.backtests.recommendations import prepare, sampled_slots
+from draft_room.backtests import tune_ranking
 from draft_room.backtests.tune_ranking import final_model, initialize, measures, project_options
 from draft_room.domain.champions import Catalog
 from draft_room.domain.state import other, schedule
@@ -72,7 +78,7 @@ def masks_for(kind):
 
 
 def make_job(index, state, actual, kind, home, enemy, scouting, model, catalog, *, policies, role_data,
-             audit_only=False, audit_ranked=False):
+             audit_only=False, audit_ranked=False, shortlist_sizes=()):
     config = state["config"]
     side = config["side"]
     allies, rivals = team_picks(state, side), team_picks(state, other(side))
@@ -86,34 +92,27 @@ def make_job(index, state, actual, kind, home, enemy, scouting, model, catalog, 
     historical_config = {**config, "patch": state["historicalPatch"]}
     policy = policies[kind]
 
-    def option(row):
-        cid = row["id"]
-        return (cid, row["score"], row["scoutingPoints"], recommendation_priority(row), catalog.name(cid),
-                row["stagePoints"], row["duoPoints"], row["strategyPoints"])
+    matchup = grid_matchup(model, config)
+    slate = recommendation_candidates(state, state, catalog, home, enemy, order, slot, matchup, scouting,
+                                      policies, role_context, role_patch=state.get("historicalPatch"))
+    fields = ("id", "score", "scoutingPoints", "stagePoints", "duoPoints", "strategyPoints", "primaryFit")
 
-    def candidates(advisor, planner, *, include_all=True):
-        priority = PickPriority(order[slot], scouting, catalog, allies, rivals, enemy, advisor)
-        return ranked(kind, choices, allies, rivals, home, enemy, (), catalog, limit=None, scouting=scouting,
-                      include_all=include_all, policy=policy, pick_priority=priority, duo_planner=planner, strategy=advisor)
+    def compact(row):
+        return {key: row[key] for key in fields}
 
-    tuned_options, optional = [], []
-    if kind == "pick":
-        primary = DraftStrategy(catalog, role_context, historical_config, allies, rivals, available, primary_only=True)
-        planner = DuoPlanner(catalog, scouting, config, order, slot, allies, rivals, available, primary)
-        tuned = candidates(primary, planner, include_all=False)
-        tuned_options = [option(row) for row in tuned if row["primaryFit"]][:SHORTLIST_SIZE]
-        flexes = flex_candidates(tuned)
-        optional = [(row["id"], priority == 2, detail) for priority, row, detail in flexes[:4]]
+    width = max(shortlist_sizes, default=SHORTLIST_SIZE)
+    flexes = slate.flexes if audit_ranked else slate.flexes[:4]
+    slate = replace(slate, rows=[compact(row) for row in slate.rows[:width]],
+                    flexes=[(priority, compact(row), detail) for priority, row, detail in flexes])
     projects = (len(choices) < len(order) - slot or policy["draft"]
                 or (policy["fearless"] and future_games(state)[1]))
-    if audit_ranked:
-        alternatives = [(option(row), detail) for _, row, detail in flexes if not row["primaryFit"]][:SHORTLIST_SIZE]
-        possible = {row["id"] for _, row, _ in flexes}
-        return (index, state, actual, home, enemy, model, tuned_options, alternatives, possible,
-                policy, order[slot]["phase"], bool(projects))
-    if audit_only:
-        return (index, state, actual, kind, home, enemy, model, {TUNED: tuned_options}, policy,
-                order[slot]["phase"], set(), bool(projects), optional)
+    if audit_only or audit_ranked or shortlist_sizes:
+        return index, state, actual, kind, home, enemy, model, {}, policy, order[slot]["phase"], set(), False, slate
+
+    def candidates(advisor, planner):
+        priority = PickPriority(order[slot], scouting, catalog, allies, rivals, enemy, advisor)
+        return ranked(kind, choices, allies, rivals, home, enemy, (), catalog, limit=None, scouting=scouting,
+                      include_all=True, policy=policy, pick_priority=priority, duo_planner=planner, strategy=advisor)
 
     duo = DuoPlanner(catalog, scouting, config, order, slot, allies, rivals, available)
     strategy = DraftStrategy(catalog, role_context, historical_config, allies, rivals, available)
@@ -138,21 +137,44 @@ def make_job(index, state, actual, kind, home, enemy, scouting, model, catalog, 
                 score = shortlist_priority(row["score"], scout + stage + duo_points + strat)
                 options.append((cid, row["score"], scout, score, catalog.name(cid), stage, duo_points, strat))
         shortlists[name] = sorted(options, key=lambda row: (-row[3], row[4]))[:SHORTLIST_SIZE]
-    shortlists[TUNED] = tuned_options if kind == "pick" else shortlists[BASE]
     active = {
         group for group in FEATURES[kind]
         if any(contributions[row[0]][group] for name in (ROLES_ONLY, group, FULL, f"Without {group}")
                for row in shortlists[name])
     }
     return (index, state, actual, kind, home, enemy, model, shortlists, policy, order[slot]["phase"],
-            active, bool(projects), optional)
+            active, bool(projects), slate)
+
+
+def replay_projector(job, catalog, *, force=False):
+    _, state, _, _, home, enemy, model, _, _, _, _, _, slate = job
+    matchup = grid_matchup(model, state["config"])
+    future = future_games(state)
+    # Legal pool size controls completion for every candidate equally. When
+    # neither projection component is weighted, their values cannot change the order.
+    if not (force or projections_affect_rank(slate.policy, future[1])):
+        return lambda _cid: (None, None, [], [])
+    baseline = projected_factors(state, catalog, home, enemy, matchup)
+
+    @cache
+    def project(cid):
+        return project_option(state, cid, catalog, home, enemy, matchup, baseline, future)
+
+    return project
+
+
+def replay_rank(job, catalog, *, shortlist_size=SHORTLIST_SIZE):
+    return rank_recommendations(job[-1], catalog, replay_projector(job, catalog), shortlist_size=shortlist_size)
+
+
+def recorded_rank(actual, rows):
+    return next((i for i, row in enumerate(rows, 1) if row["id"] == actual), 0)
 
 
 def score_job(job):
-    index, state, actual, kind, home, enemy, model, shortlists, policy, phase, active, projects, optional = job
+    index, state, actual, kind, home, enemy, model, shortlists, policy, phase, active, projects, slate = job
     projections = project_options(state, home, enemy, model, shortlists.values(), kind) if projects else {}
     ranks = {}
-    flex = None
     for name, options in shortlists.items():
         scored = []
         for cid, base, scout, priority, label, stage, duo, strategy in options:
@@ -161,25 +183,48 @@ def score_job(job):
             scored.append((rank_key(swing, round(score + stage + duo + strategy, 3), priority, label), cid))
         ordered = [cid for _, cid in sorted(scored)]
         ranks[name] = ordered.index(actual) + 1 if actual in ordered else 0
-        if name == TUNED and kind == "pick":
-            main = ordered[:3]
-            offer = next((offer for offer in optional if offer[0] not in main), None)
-            if offer:
-                cid, counter, detail = offer
-                flex = {"id": cid, "counter": counter, "detail": detail, "position": len(main) + 1}
-            choices = main + ([flex["id"]] if flex else [])
-            ranks[WITH_FLEX] = choices.index(actual) + 1 if actual in choices else 0
+
+    options, shown = replay_rank(job, tune_ranking.CATALOG)
+    ranks[TUNED] = recorded_rank(actual, options)
+    flex = None
+    if kind == "pick":
+        ranks[WITH_FLEX] = recorded_rank(actual, shown)
+        if shown and (detail := shown[-1].get("optionalFlex")):
+            cid = shown[-1]["id"]
+            counter = next(priority == 2 for priority, row, _ in slate.flexes if row["id"] == cid)
+            flex = {"id": cid, "counter": counter, "detail": detail, "position": len(shown)}
     return index, phase, active, ranks, flex
 
 
-def ranked_rows(options, projections, policy):
-    scored = []
-    for cid, base, scout, priority, label, stage, duo, strategy in options:
-        swing, fear = projections.get(cid, (0.0, 0.0))
-        _, _, _, points = rank_components(swing, base, scout, fear, policy)
-        score = round(points + stage + duo + strategy, 3)
-        scored.append((rank_key(swing, score, priority, label), {"id": cid, "draftDelta": swing, "rankScore": score}))
-    return [row for _, row in sorted(scored, key=lambda item: (item[0], item[1]["id"]))]
+def score_shortlist_sizes(job, *, sizes):
+    index, _, actual, _, _, _, _, _, _, phase, _, _, slate = job
+    catalog = tune_ranking.CATALOG
+    project = replay_projector(job, catalog)
+    ranks = {}
+    top_cards = {}
+    for size in sizes:
+        options, _ = rank_recommendations(slate, catalog, project, shortlist_size=size)
+        ranks[size] = recorded_rank(actual, options)
+        top_cards[size] = tuple(row["id"] for row in options[:3])
+    return index, phase, None, ranks, top_cards
+
+
+def shortlist_summary(rows, sizes):
+    result = {}
+    for name, phases in (("all", (1, 2, 3, 4)), ("ban", (1, 3)), ("pick", (2, 4)),
+                         ("early_pick", (2,)), ("late_pick", (4,))):
+        sample = [row for row in rows if row[1] in phases]
+        if not sample:
+            continue
+        result[name] = {}
+        for size in sizes:
+            metrics = comparison(sample, SHORTLIST_SIZE, size)
+            metrics["shortlist_recall"] = sum(row[3][size] > 0 for row in sample) / len(sample)
+            metrics["top_choice_changed"] = sum(row[4][size][:1] != row[4][SHORTLIST_SIZE][:1] for row in sample)
+            metrics["top_three_membership_changed"] = sum(
+                set(row[4][size]) != set(row[4][SHORTLIST_SIZE]) for row in sample)
+            result[name][size] = metrics
+    return result
 
 
 def replay_flex_promotion(usual, alternatives):
@@ -202,24 +247,18 @@ def replay_flex_promotion(usual, alternatives):
 
 
 def score_ranked_flex(job):
-    index, state, actual, home, enemy, model, usual, alternatives, possible, policy, phase, projects = job
-    projections = {}
-    if projects or alternatives:
-        # When the rank has no projection term and the pool can finish the
-        # draft, only the three ranked usual picks need an edge for promotion.
-        pool = usual if projects else ranked_rows(usual, {}, policy)[:3]
-        if not projects:
-            ids = {row["id"] for row in pool}
-            pool = [row for row in usual if row[0] in ids]
-        projections = project_options(state, home, enemy, model,
-                                      (pool, [row for row, _ in alternatives]), "pick")
-    main = ranked_rows(usual, projections, policy)[:3]
-    flex_rows = {row["id"]: row for row in ranked_rows([row for row, _ in alternatives], projections, policy)}
-    shown = replay_flex_promotion(main, [flex_rows[row[0]] for row, _ in alternatives])
+    index, state, actual, _, _, _, _, _, _, phase, _, _, slate = job
+    catalog = tune_ranking.CATALOG
+    options, _ = replay_rank(job, catalog)
+    project = replay_projector(job, catalog, force=True)
+    main = [{**row, "draftDelta": project(row["id"])[0]} for row in options[:3]]
+    flexes = [row for _, row, _ in slate.flexes if not row["primaryFit"]][:SHORTLIST_SIZE]
+    alternatives = [rank_option(row, slate, project(row["id"])) for row in flexes]
+    shown = replay_flex_promotion(main, alternatives)
     before, after = ([row["id"] for row in group] for group in (main, shown))
-    ranks = {TUNED: before.index(actual) + 1 if actual in before else 0,
-             RANKED_FLEX: after.index(actual) + 1 if actual in after else 0}
+    ranks = {TUNED: recorded_rank(actual, main), RANKED_FLEX: recorded_rank(actual, shown)}
     promoted = sum(bool(row.get("promoted")) for row in shown)
+    possible = {row["id"] for _, row, _ in slate.flexes}
     return (index, phase, None, ranks, len(set(after) & possible), promoted, actual in set(after) - set(before),
             actual in set(before) - set(after), state["historicalGame"], len(state["actions"]))
 
@@ -366,10 +405,25 @@ def main():
     audit.add_argument("--audit-flex", action="store_true", help="Count fourth-card counter-avoidance offers.")
     audit.add_argument("--audit-ranked-flex", action="store_true", help="Compare flex promotion on all held-out picks.")
     audit.add_argument("--audit-restored", action="store_true", help="Verify the usual-lane top three and fourth card.")
+    audit.add_argument("--benchmark-shortlists", type=int, nargs="+", metavar="SIZE",
+                       help="Evaluate wider shortlists against the live default on the same held-out decisions.")
+    parser.add_argument("--benchmark-draft-weight", type=float,
+                        help="Override the tuned Draft Edge weight for picks and bans during the shortlist benchmark.")
+    parser.add_argument("--benchmark-one-game-per-series", action="store_true",
+                        help="Benchmark one compatible game per series and one decision per phase.")
     args = parser.parse_args()
+    if args.benchmark_shortlists and any(size <= SHORTLIST_SIZE for size in args.benchmark_shortlists):
+        parser.error(f"--benchmark-shortlists sizes must exceed the live shortlist size ({SHORTLIST_SIZE}).")
+    sizes = (SHORTLIST_SIZE, *sorted(set(args.benchmark_shortlists))) if args.benchmark_shortlists else ()
+    if not sizes and (args.benchmark_draft_weight is not None or args.benchmark_one_game_per_series):
+        parser.error("Benchmark policy and sampling options require --benchmark-shortlists.")
+    if args.benchmark_draft_weight is not None and not 0 <= args.benchmark_draft_weight <= 4:
+        parser.error("--benchmark-draft-weight must be between 0 and 4.")
     policies = load_ranking(RUNTIME / RANK_FILE, GRID_DB)
     if not policies:
         parser.error("The independently tuned ranking weights are required.")
+    if args.benchmark_draft_weight is not None:
+        policies = {kind: {**policies[kind], "draft": args.benchmark_draft_weight} for kind in ("ban", "pick")}
     catalog = Catalog(RUNTIME / "champions.json")
     grouped = read_results(args.grid_root, GRID_DB, catalog)
     data = archive(args.grid_root, grouped, catalog)
@@ -393,18 +447,23 @@ def main():
                 if move["kind"] == "pick":
                     yield game, board, prior, slot
 
-    select_slots = (all_pick_slots if args.audit_ranked_flex or args.audit_restored else
-                    partial(sample_picks if args.audit_flex else sample_slots, per_phase=args.slots_per_phase))
+    if args.audit_ranked_flex or args.audit_restored:
+        select_slots = all_pick_slots
+    elif args.benchmark_one_game_per_series:
+        select_slots = sampled_slots
+    else:
+        select_slots = partial(sample_picks if args.audit_flex else sample_slots, per_phase=args.slots_per_phase)
     _, jobs, coverage = prepare(grouped, data, catalog, combined, holdout, stop=stop,
                                  include_outcomes=False, include_duos=True,
                                  select_slots=select_slots,
                                  build_job=partial(make_job, policies=policies, role_data=roles,
                                                    audit_only=args.audit_flex or args.audit_restored,
-                                                   audit_ranked=args.audit_ranked_flex))
+                                                   audit_ranked=args.audit_ranked_flex, shortlist_sizes=sizes))
     if not jobs:
         parser.error("No compatible held-out drafts.")
     sampled_end = max(game.day for series in grouped[holdout:stop] for game in series)
-    print(f"Scoring {len(jobs)} decisions across {coverage['replayed']} replayed games through {sampled_end}.",
+    games_scored = len({job[1]["historicalGame"] for job in jobs})
+    print(f"Scoring {len(jobs)} decisions across {games_scored} sampled games through {sampled_end}.",
           flush=True)
     if args.audit_restored:
         results = restored_audit(jobs, previous_sample)
@@ -432,12 +491,30 @@ def main():
         print(f"Fourth-card audit by phase {result['by_phase']}. Saved {path}.", flush=True)
         return
     scored = []
-    scorer = score_ranked_flex if args.audit_ranked_flex else score_job
+    scorer = (partial(score_shortlist_sizes, sizes=sizes) if sizes else
+              score_ranked_flex if args.audit_ranked_flex else score_job)
     with ProcessPoolExecutor(max_workers=args.workers, initializer=initialize) as pool:
         for row in pool.map(scorer, jobs, chunksize=4):
             scored.append(row)
             if len(scored) % 250 == 0:
                 print(f"Scored {len(scored)}/{len(jobs)} decisions.", flush=True)
+    if sizes:
+        results = shortlist_summary(scored, sizes)
+        filename = "shortlist-benchmark" if args.benchmark_draft_weight is None else "shortlist-draft-edge-benchmark"
+        filename += "-smoke.json" if args.max_series else ".json"
+        path = RUNTIME / filename
+        save_json(path, {"dates": {"start": cutoff, "end": sampled_end}, "coverage": coverage,
+                         "sizes": sizes, "policies": policies,
+                         "draft_weighted_decisions": sum(job[-1].policy["draft"] > 0 for job in jobs),
+                         "tuned_decisions": sum(job[-1].tuned for job in jobs),
+                         "games_scored": games_scored,
+                         "slots_per_phase": 1 if args.benchmark_one_game_per_series else args.slots_per_phase,
+                         "one_game_per_series": args.benchmark_one_game_per_series, "results": results}, indent=2)
+        for group, metrics in results.items():
+            for size, result in metrics.items():
+                print_comparison(f"{group} · {SHORTLIST_SIZE} vs {size} (recall {result['shortlist_recall']:.2%})", result)
+        print(f"Saved {path}.", flush=True)
+        return
     if args.audit_ranked_flex:
         results = {"all_picks": promotion_summary(scored),
                    "previous_sample": promotion_summary([row for row in scored if row[-2:] in previous_sample]),

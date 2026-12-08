@@ -1,11 +1,14 @@
+from concurrent.futures import Future, ProcessPoolExecutor
+from concurrent.futures.process import BrokenProcessPool
 import csv
 from io import BytesIO
 import json
+from multiprocessing import get_context
 import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qsl, urlsplit
 
@@ -15,8 +18,9 @@ from zstandard import ZstdCompressor
 
 from draft_room.web.server import App
 from draft_room.backtests.recommendations import BASELINE, FULL, ordered_ranks, prepare
+from draft_room.backtests.draft_strategy import make_job, replay_rank
 from draft_room.web.chatgpt import Accounts, AccountError, ISSUER, PLAN_SCOPE, TOKEN_URL, b64
-from draft_room.analysis.coach import recommendation_reasons
+from draft_room.analysis.coach import project_option, recommendation_reasons, score_options
 from draft_room.domain.state import ACTIONS, blocked, choice_turn, default_state, next_move, schedule, transition, validate
 from draft_room.analysis.draft_strategy import DraftStrategy, RolePlans, composition_profile
 from draft_room.analysis.duo_priority import DuoPlanner
@@ -24,6 +28,7 @@ from draft_room.grid.evaluate import Game, observations
 from draft_room.analysis.fearless_strategy import evaluate_fearless, future_games
 from draft_room.grid.scouting import fixed_roles, gold_snapshots, ordered_pair
 from draft_room.grid.history import analytics_history, import_grid, status
+from draft_room.grid.team_directory import team_directory, write_team_regions
 from draft_room.grid.lane_scouting import sample_series
 from draft_room.analysis.pick_priority import PickPriority
 from draft_room.analysis.ranking_policy import LEGACY, rank_components, scout_breakdown, scout_score, scout_totals
@@ -189,6 +194,115 @@ class DraftTest(unittest.TestCase):
         self.assertIn("Cassiopeia Bot", cards[3]["optionalFlex"])
         self.assertEqual(cards[3]["draftDelta"], 5.0)
         self.assertEqual(len({row["id"] for row in cards}), len(cards))
+
+    def test_role_conflict_still_suggests_picks_that_add_coverage(self):
+        state = default_state()
+        state["config"]["source"] = "grid"
+        for cid in [None] * 6 + ["Ahri", "Vi", "Ornn", "Azir"]:
+            transition(state, {"type": "apply", "id": cid}, self.catalog)
+
+        result = self.app.full_state(state)
+        recommendations = result["analysis"]["recommendations"]
+        self.assertEqual(len(recommendations), 3)
+        self.assertEqual(len({row["id"] for row in recommendations}), 3)
+        for row in recommendations:
+            self.assertNotIn(row["id"], result["blocked"])
+            self.assertIn(row["primaryLane"], ("Top", "Jungle", "Bot", "Support"))
+            self.assertTrue(any(reason["label"] == "Unresolved roles" for reason in row["cardReasons"]))
+        applied = self.app.draft({"state": state, "operation": {
+            "type": "apply", "id": recommendations[0]["id"],
+        }}, "")
+        self.assertEqual(applied["state"]["actions"][-1]["id"], recommendations[0]["id"])
+
+    def test_planned_pick_protection_can_earn_a_ban_card(self):
+        self.app.scouting = {"picks": {}, "totals": {}, "pairs": {}, "versus": {},
+                             "lane": {"Mid|Cassiopeia|Vex": (-3000, 6)}, "games": 6, "lane_games": 6}
+        self.app.role_scouting = {"archive": {"Cassiopeia": {"Mid": 20}, "Vex": {"Mid": 20}}}
+        state = default_state()
+        state["config"]["source"] = "grid"
+        initial = self.app.full_state(state)["analysis"]["recommendations"]
+        self.assertNotIn("Vex", {row["id"] for row in initial})
+
+        result = self.app.draft({"state": state, "operation": {
+            "type": "settings", "config": {"plannedPick": "Cassiopeia"},
+        }}, "")
+        ban = next(row for row in result["analysis"]["recommendations"] if row["id"] == "Vex")
+        self.assertGreater(ban["strategyPoints"], 0)
+        self.assertTrue(any(item["label"] == "Protect the pick" and not item["context"]
+                            for item in ban["cardReasons"]))
+
+    def test_strategy_replay_matches_live_bans_and_optional_flex(self):
+        model = {"teams": {"cloud9 kia": 1500, "flyquest": 1500}, "lineups": {}, "players": {},
+                 "profiles": {}, "champion_form": {}, "patch_form": {},
+                 "combined": dict.fromkeys(BASE_KEYS + DRAFT_KEYS, 1.0),
+                 "strength": dict.fromkeys(BASE_KEYS, 0.0), "data_through": "2026-01-01",
+                 "validation": {"draft_supported": False}}
+        self.app.draft_model = model
+        self.app.scouting = {"picks": {}, "totals": {}, "pairs": {}, "versus": {},
+                             "lane": {"Mid|Cassiopeia|Vex": (-3000, 6)}, "games": 6, "lane_games": 6}
+        self.app.role_scouting = {"archive": {"Cassiopeia": {"Mid": 72, "Bot": 8}, "Orianna": {"Mid": 30},
+                                              "Vex": {"Mid": 20}, "Xayah": {"Bot": 80}}}
+        self.app.rank_policies = {"ban": LEGACY, "pick": {**LEGACY, "draft": 0, "fearless": 0}}
+        state = default_state()
+        state["config"].update(source="grid", plannedPick="Cassiopeia")
+        state["historicalPatch"] = ""
+
+        for kind, actual in (("ban", "Vex"), ("pick", "Cassiopeia")):
+            with self.subTest(kind=kind):
+                if kind == "pick":
+                    for cid in [None] * 6 + ["Orianna", "Leblanc", "Qiyana"]:
+                        transition(state, {"type": "apply", "id": cid}, self.catalog)
+                with patch("draft_room.analysis.coach.project_option", wraps=project_option) as projections:
+                    if kind == "pick":
+                        self.app.analysis_executor = Mock()
+                    analysis = self.app.full_state(state)["analysis"]
+                live = analysis["recommendations"]
+                if kind == "pick":
+                    self.app.analysis_executor.submit.assert_not_called()
+                    shown = live + analysis["opponentRecommendations"]
+                    self.assertEqual(projections.call_count, len(shown))
+                    self.assertTrue(all(row["projectedScore"] for row in shown))
+                home, enemy = analytics_history(state, self.catalog, self.app.grid_path)
+                scouting = Scouting(self.app.scouting, state["config"], self.catalog)
+                job = make_job(0, state, actual, kind, home, enemy, scouting, model, self.catalog,
+                               policies=self.app.rank_policies, role_data=self.app.role_scouting,
+                               audit_only=True)
+                _, replay = replay_rank(job, self.catalog)
+                self.assertTrue(all(row["rankTuned"] for row in live))
+                self.assertEqual([(row["id"], row["rankScore"], row.get("optionalFlex")) for row in live],
+                                 [(row["id"], row["rankScore"], row.get("optionalFlex")) for row in replay])
+                if kind == "pick":
+                    self.assertEqual(replay[-1]["id"], "Cassiopeia")
+                    self.assertIn("Cassiopeia Bot", replay[-1]["optionalFlex"])
+
+    def test_parallel_scoring_and_worker_failure_match_serial_results(self):
+        state = default_state()
+        serial = self.app.full_state(state)
+        with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as executor:
+            self.app.analysis_executor = executor
+            with patch.object(executor, "submit", wraps=executor.submit) as submit:
+                self.assertEqual(self.app.full_state(state), serial)
+                submit.assert_called_once()
+
+        failed = Future()
+        failed.set_exception(BrokenProcessPool("Worker exited"))
+        self.app.analysis_executor = Mock()
+        self.app.analysis_executor.submit.return_value = failed
+        self.assertEqual(self.app.full_state(state), serial)
+        self.app.analysis_executor.submit.assert_called_once()
+
+    def test_wider_shortlist_can_score_a_pick_outside_the_default_cutoff(self):
+        state = default_state()
+        state["config"].update(source="grid", format=1)
+        for cid in [None] * 6 + ["Jinx", "Vi", "Ornn"]:
+            transition(state, {"type": "apply", "id": cid}, self.catalog)
+        home, enemy = analytics_history(state, self.catalog, self.app.grid_path)
+        args = (state, self.catalog, home, enemy, next_move(state), None, None, None, {})
+        _, default, _ = score_options(*args)
+        _, wider, _ = score_options(*args, shortlist_size=64)
+        self.assertEqual(len(default), len(wider))
+        self.assertNotIn(wider[0]["id"], {row["id"] for row in default})
+        self.assertGreater(wider[0]["draftDelta"], default[0]["draftDelta"])
 
     def test_flex_note_appears_on_a_ranked_pick_without_affecting_score(self):
         state = default_state()
@@ -666,6 +780,26 @@ class DraftTest(unittest.TestCase):
         result = self.app.full_state(state)
         self.assertEqual(result["analysis"]["sample"]["opponentGames"], 0)
         self.assertNotIn("synthetic", result["report"].lower())
+
+    def test_grid_team_directory_uses_regional_events_and_preserves_match_data(self):
+        root = self.path / "fixture"
+        (root / "meta").mkdir(parents=True)
+        (root / "meta/teams.csv").write_text(
+            "title,name,events\n"
+            "lol,Harbor Esports,LTA Cross-Conference - Split 1; LTA South - Split 2\n"
+            "lol,Unknown Club,International Invitational\n"
+            "val,Other Game,LCK - Split 1\n", encoding="utf-8")
+        database = self.path / "history.sqlite"
+        database.write_bytes(b"existing match data")
+
+        self.assertEqual(write_team_regions(root, database), 1)
+        rows = {row["name"]: row for row in team_directory(["Harbor Esports", "Unknown Club"], database)}
+        self.assertEqual(rows["Harbor Esports"]["region"], "South America")
+        self.assertEqual(rows["Harbor Esports"]["logo"], "")
+        self.assertEqual(rows["Unknown Club"]["region"], "")
+        self.assertNotIn("Other Game", rows)
+        self.assertTrue(rows["Cloud9 Kia"]["logo"].startswith("https://static.lolesports.com/teams/"))
+        self.assertEqual(database.read_bytes(), b"existing match data")
 
     def test_grid_import_on_synthetic_fixture(self):
         root = self.path / "fixture"

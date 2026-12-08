@@ -76,6 +76,30 @@ h2{font-size:1.08rem;letter-spacing:-.025em}
 .team.is-next{outline:1px solid var(--team-color);outline-offset:-1px}
 .team-label{display:flex;justify-content:space-between;align-items:center;gap:6px;margin-bottom:9px}
 .team-label>div{min-width:0}
+.team-identity{display:flex;align-items:center;gap:8px}
+.team-name{min-width:0}
+.team-logo{display:grid;place-items:center;flex:none;width:36px;height:36px;padding:4px;border:1px solid var(--stroke);border-radius:8px;background:var(--raised);color:var(--sub)}
+.team-logo img{display:block;width:100%;height:100%;min-height:0;object-fit:contain}
+.team-logo .initial{font-size:.72rem;font-weight:750;text-transform:uppercase}
+.macro-strategy{padding:14px;min-width:0}
+.macro-intro{margin-top:6px}
+.macro-samples{display:grid;gap:5px;margin:8px 0 2px;color:var(--sub);font-size:.73rem}
+.macro-samples strong{color:var(--text);margin-right:4px}
+.macro-group{margin-top:11px;padding:10px 11px;border:1px solid var(--stroke);border-radius:8px;background:#171a21}
+.macro-group h3{font-size:.85rem;margin-bottom:5px}
+.macro-group[data-tone=gain] h3{color:var(--mint)}
+.macro-group[data-tone=risk] h3{color:var(--gold)}
+.macro-group[data-tone=enemy] h3{color:var(--red)}
+.macro-note + .macro-note{margin-top:8px;padding-top:8px;border-top:1px solid var(--stroke)}
+.macro-note h4{font-size:.82rem;margin:0 0 3px}
+.macro-note p,.macro-read p{font-size:.76rem;line-height:1.45}
+.macro-read p + p{margin-top:5px}
+.macro-read strong{margin-right:3px}
+.macro-note .macro-evidence{margin-top:4px;color:var(--sub);font-size:.7rem}
+.macro-evidence span{color:var(--text);font-weight:700;margin-right:2px}
+.macro-example{margin-top:4px;color:var(--sub);font-size:.7rem}
+.macro-example summary{cursor:pointer;width:fit-content;color:var(--blue)}
+.macro-example p{font-size:inherit}
 .team-label h2{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .side-label{display:block;text-transform:uppercase;color:var(--team-color);letter-spacing:.09em;font-size:.64rem;font-weight:750;margin-bottom:2px}
 .team-label>span{color:var(--sub);font-size:.75rem;white-space:nowrap}
@@ -184,9 +208,14 @@ footer{max-width:840px;margin:16px 0 3px;color:var(--quiet);font-size:.69rem;lin
 dialog{width:min(540px,calc(100% - 28px));padding:16px;background:#1b1f28;border:1px solid #404958;color:var(--text);border-radius:13px;box-shadow:0 20px 70px #04060b9e}
 dialog::backdrop{background:#08090ccc;backdrop-filter:blur(3px)}
 .dialog-head{margin-bottom:14px;align-items:start}.dialog-head h2{font-size:1.27rem}.close-dialog{font-size:1.2rem;padding:3px 8px}
-.form-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.form-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
 .form-grid label{display:block;font-size:.83rem;font-weight:650}
 .form-grid input:not([type=checkbox]),.form-grid select{margin-top:4px;width:100%;padding:7px 8px;border-radius:7px;border:1px solid #3b4353;background:#12161d;color:var(--text)}
+.team-selector{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:center;gap:7px;margin-top:4px}
+.team-selector .team-logo{width:32px;height:32px;padding:3px}
+.form-grid .team-selector select{min-width:0;margin-top:0}
+#demoTeamField{grid-column:1}
+#demoOpponentField{grid-column:2}
 .form-grid .full{grid-column:1/-1}.check{color:var(--text);font-size:.87rem}
 .check small{display:block;margin:3px 0 0 18px;color:var(--sub);font-weight:400}
 .form-error:not(:empty){margin:8px 0 0}.muted{color:var(--sub);font-weight:400}
@@ -213,10 +242,14 @@ dialog::backdrop{background:#08090ccc;backdrop-filter:blur(3px)}
   .data-badge{font-size:.69rem;padding:4px 6px}
   .shell{padding:16px 10px}
   .workspace,.board{gap:8px}
+  .macro-strategy{padding:10px}
   .workspace-head{gap:8px;margin-bottom:13px}
   .workspace-head .button{padding:6px;font-size:.74rem}
   .team{padding:7px}
+  .team-label{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
   .team-label h2{font-size:.83rem}
+  .team-identity{gap:5px}
+  .team-identity .team-logo{width:27px;height:27px;padding:3px}
   .side-label{font-size:.58rem;letter-spacing:.03em}
   .flow{padding:8px;margin-bottom:8px}
   .flow-top h2{font-size:.82rem}

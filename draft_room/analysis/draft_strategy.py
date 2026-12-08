@@ -265,10 +265,11 @@ class DraftStrategy:
         threats = [(gold, n, ally, role) for ally, roles in protected.items() for role in roles
                    if role in self.enemy.roles(cid) for gold, n in (self.lane(ally, cid, role),) if gold <= -240]
         if threats:
-            gold, n, ally, role = min(threats)
+            gold, n, ally, role = min(threats, key=lambda threat: (threat[2] != self.planned, threat[0]))
             detail = (f"Protects {self.name(ally)} {role} from {self.name(cid)}. "
                       f"{self.name(ally)} averaged {gold:+.0f} gold at 15 in {n} inferred matchups.")
-            entries.append(reason("Protect the pick", detail, .45, detail))
+            entries.append({**reason("Protect the pick", detail, .45, detail),
+                            "protectsPlannedPick": ally == self.planned})
         for role, pool in self.pool_by_role.items():
             if not self.theirs or cid not in pool or len(pool) > 4 or self.theirs_with_role(role):
                 continue

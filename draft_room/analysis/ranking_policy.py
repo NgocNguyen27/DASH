@@ -67,6 +67,10 @@ def shortlist_priority(base, scout):
     return base + SHORTLIST_SCALE * scout
 
 
+def projections_affect_rank(policy, expected_future_games):
+    return bool(policy["draft"] or (policy["fearless"] and expected_future_games))
+
+
 def rank_components(draft, base, scout, fearless, policy):
     draft_points = round((draft or 0.0) * policy["draft"], 3)
     fit_points = round(base / SHORTLIST_SCALE * policy["shortlist"], 3)

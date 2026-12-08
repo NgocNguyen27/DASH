@@ -13,6 +13,8 @@ python app.py
 
 Open [http://127.0.0.1:8765](http://127.0.0.1:8765). Keep the Python process running. Use `python app.py --port 8766` for a port conflict. Use the printed IP address for the application and its OAuth callback.
 
+Draft Room can score both teams concurrently when projected draft outcomes affect both rankings. Use `python app.py --analysis-workers 1` to score serially.
+
 The app fetches Riot's Data Dragon catalog and uses Riot's CDN for champion icons. If Riot is unreachable, it uses its on-device cache or an offline roster with initials.
 
 ## Project structure
@@ -45,9 +47,9 @@ Open **Why?** on any suggestion to see its current-game Draft Edge swing, the si
 
 GRID scouting compares the champion's archive-wide record with the relevant team's record and team baseline. All rates show wins and sample sizes. It compares allied pair results, looks for opponent pairs a ban can disrupt, and displays how often an available partner was drafted with and without the targeted champion. These are historical associations across several patches and leagues. For opposing picks it uses game outcomes against one another and, where supported, same-role earned-gold differences near minute 15. Gold is read within 20 seconds of minute 15. Top, Mid and Bot roles are inferred only when a champion has the same role in every valid assignment of its recorded lineup. Matchups with fewer than five observed gold samples carry zero lane weight. Gold also reflects ganks and team play.
 
-Picked champions highlight their projected lane and show credible flex lanes in muted text. Draft Room reruns one-champion-per-role assignments after each pick or undo. A lock means the remaining credible assignments agree. GRID lane preferences use inferred player roles with team and patch evidence when available. The top three picks rank on their usual-lane assignments. Credible flex notes appear as context on those cards and in **Why?**. A distinct situational flex can appear on the optional fourth card.
+Picked champions highlight their projected lane and show credible flex lanes in muted text. Draft Room reruns one-champion-per-role assignments after each pick or undo. A lock means the remaining credible assignments agree. GRID lane preferences use inferred player roles with team and patch evidence when available. The top three picks rank on their usual-lane assignments. If existing picks cannot fill distinct roles, the app prioritizes legal picks that improve coverage and flags the unresolved roles. Credible flex notes appear as context on those cards and in **Why?**. A distinct situational flex can appear on the optional fourth card.
 
-Set **Planned pick to protect** in Match settings to surface protective bans before locking a champion. The ranker can also surface threats to locked lanes, bans that shrink a repeatedly played opponent role pool, and picks that open a flex away from a revealed counter. Composition evidence recognizes poke, dive, peel, protecting a hypercarry, and side-lane pressure. These are champion-kit heuristics.
+Set **Planned pick to protect** in Match settings to give supported counter bans a ranking bonus. The ranker can also surface threats to locked lanes, bans that shrink a repeatedly played opponent role pool, and picks that open a flex away from a revealed counter. Composition evidence recognizes poke, dive, peel, protecting a hypercarry, and side-lane pressure. These are champion-kit heuristics.
 
 Build the local lane and jungle proximity evidence after importing GRID.
 
@@ -71,6 +73,18 @@ Restart the app to load both summaries. The ignored `.draft-room` output is tied
 The backtest selects regularization on a middle validation period, then scores the latest quarter of series. It uses the recorded starting players and completed drafts. Prior outcomes and champion histories come only from series whose last recorded game was on an earlier day. It scores forecasts with Brier score and log loss (lower is better), measures accuracy at 50%, and resamples whole series for paired uncertainty intervals.
 
 On the current import, the 414 held-out games across 182 series yielded a Brier score of 0.2290 for team and side, 0.2279 when adding roster strength, and 0.2274 when adding the learned draft. The draft improvement of 0.0005 had a 95% interval of −0.0006 to +0.0017. The app marks the draft benefit as uncertain. This backtest covers completed drafts, while the board's early-draft projections and suggested counterfactuals remain untested against observed outcomes.
+
+## Game plan after both teams lock
+
+With five picks on each side, the Game plan panel looks for the exact five champions and drafts with one same-role, same-archetype replacement. When the sample is sparse it can also use drafts with two same-role, same-archetype replacements. The panel labels the match counts and shows a match example for each recommendation.
+
+The GRID evidence compares what happened in our composition's wins and losses and scouts what worked for the opponent's composition. It uses first dragon, bot-lane kills and jungle kill credit before 12:00, kills near standing enemy outer turrets before 12:00, and top/jungle and bot/support gold around 15:00. Counts use games with telemetry for that metric. The tower signal identifies possible dive situations from player and turret positions. Composition reads are available in demo mode and when similar GRID drafts are scarce.
+
+Build or refresh the macro evidence after importing GRID. Restart Draft Room to load the result.
+
+```powershell
+python -m draft_room.grid.macro_scouting ..\stl-hackathon-2026-grid-starter
+```
 
 ## Recommendation ranking backtest
 
@@ -123,7 +137,7 @@ On the January 24–October 13, 2026 holdout, 421 games from 182 series yielded 
 python -m draft_room.backtests.draft_strategy ..\stl-hackathon-2026-grid-starter
 ```
 
-The replay compares the earlier phase-and-duo ranker, role inference alone, and the complete strategy. Each strategy signal is also tested on its own and added back to the other signals. By default, two decisions per phase are sampled from each compatible game in the final quarter of series. Role and jungle-proximity data come from before the holdout cutoff. The other scouting features use series completed before each evaluated series. Opponent replies use the recorded draft prefix available at that point. The replay uses the existing historical eligibility rules and has no record of private planned picks or event-specific restrictions.
+The replay compares the live ranking against the earlier phase-and-duo ranker, role inference alone, and the complete strategy. The live ranking uses the same candidate selection, scoring, and optional flex as the app. Each strategy signal is also tested on its own and added back to the other signals. By default, two decisions per phase are sampled from each compatible game in the final quarter of series. Role and jungle-proximity data come from before the holdout cutoff. The other scouting features use series completed before each evaluated series. Opponent replies use the recorded draft prefix available at that point. The replay uses the existing historical eligibility rules and has no record of private planned picks or event-specific restrictions.
 
 The report saves top-one, top-three and reciprocal-rank agreement, with paired top-three intervals resampled by series, to `.draft-room/strategy-tuned-backtest.json`. It also compares the tuned policy to the previous policies and counts additional recorded actions covered by the optional flex card. Active-only results restrict each comparison to positions where that signal scored a candidate in a relevant shortlist. The recorded action measures agreement with pro decisions. The archive observes the outcome of the draft that was played.
 
@@ -132,6 +146,20 @@ Add `--audit-flex --slots-per-phase 6` to audit counter-avoidance on every pick 
 Use `--audit-ranked-flex` to reproduce the comparison between the retired Draft Edge promotion rule and the usual-lane ranking. The report counts top-three cards with a flex explanation, cards promoted by Draft Edge, and recorded picks gained or displaced. It covers every compatible held-out pick and also reports the original two-picks-per-phase sample in `.draft-room/ranked-flex-backtest.json`.
 
 Use `--audit-restored` to verify the restored usual-lane ranking on the same holdout and measure how often card four adds a recorded pick. The report saves under `.draft-room/restored-ranking-backtest.json`.
+
+Compare wider shortlists with the 12-candidate app default on identical held-out decisions.
+
+```powershell
+python -m draft_room.backtests.draft_strategy ..\stl-hackathon-2026-grid-starter --benchmark-shortlists 24 48
+```
+
+The report at `.draft-room/shortlist-benchmark.json` includes shortlist recall, top-one and top-three agreement, reciprocal rank, and paired top-three intervals. Shortlist recall measures how often the recorded move reached the final scoring stage.
+
+To measure shortlist width with Draft Edge weighted at 1, run the following comparison. It preserves the remaining tuned weights, samples one decision per phase from one compatible game per held-out series, and writes `.draft-room/shortlist-draft-edge-benchmark.json`.
+
+```powershell
+python -m draft_room.backtests.draft_strategy ..\stl-hackathon-2026-grid-starter --benchmark-shortlists 32 64 --benchmark-draft-weight 1 --benchmark-one-game-per-series
+```
 
 ## AI connections
 
@@ -153,11 +181,15 @@ python -m draft_room.grid.history ..\stl-hackathon-2026-grid-starter --team 'Clo
 
 To load every team in the checkout, run the same command with no `--team` filters and `--max-series 0`.
 
-The importer reads the series index and completed, valid game and roster metadata. It also reads Zstandard event feeds for bans when available. Games without a complete ban log still count for pick analysis. Re-importing a series replaces its entries. Reload and choose **Local GRID import** under **Scouting data**. Pick either team from the imported roster in **Match settings** and save to load their respective scouting histories. Changing teams during an active series asks before clearing the draft and series results. The two teams can be from different leagues or have zero head-to-head games.
+The importer reads the series index and completed, valid game and roster metadata. It also reads Zstandard event feeds for bans when available. Games without a complete ban log still count for pick analysis. Re-importing a series replaces its entries. Reload and choose **Local GRID import** under **Scouting data**. Pick either team from the region-grouped roster in **Match settings** and save to load their respective scouting histories. Changing teams during an active series asks before clearing the draft and series results. The two teams can be from different leagues or have zero head-to-head games.
+
+Team regions come from the regional competitions listed in GRID metadata. To refresh those regions for an existing import, run `python -m draft_room.grid.history ..\stl-hackathon-2026-grid-starter --team-directory-only`. This preserves the match database and its generated scouting artifacts. Synthetic demo settings also offer custom team names.
 
 Scouting uses up to 36 recent games per team and prefers the configured map side with at least eight games. The candidate shortlist weighs recent pick frequency, comfort champions, roles, engage, frontline, damage mix, curated pairings, and archive-wide GRID evidence. The final rank adds the current-game draft swing and Fearless pool adjustment. The [coaching instructions](COACHING.md) explain what the assistant looks for. [GRID schema](https://github.com/cloud9esports/stl-hackathon-2026-grid-starter) · [GRID license](https://github.com/cloud9esports/stl-hackathon-2026-grid-starter/blob/main/LICENSE.md)
 
 ## Assets and verification
+
+Team logos are referenced from the [LoL Esports 2025 handbook](https://lolesports.com/en-US/season/113470241010388072/handbook), [2026 handbook](https://lolesports.com/en-US/season/115547545029543948/handbook), and team profiles. The Zeu5 logo is referenced from the [LCS promotion page on PEM.LOL](https://pem.lol/lcs/2027/promotion). Team logos belong to their respective owners. Draft Room shows initials when a logo is unavailable.
 
 Official square champion icons are served from Riot's Data Dragon endpoint. The five role icons in `web/roles` are the Gold position icons from Riot's developer asset pack. The app includes Riot's non-endorsement notice and works independently of the game client. Follow Riot's registration and audit process before public rollout and check asset permission for submission footage. [Riot policies](https://developer.riotgames.com/policies/general) · [Data Dragon](https://developer.riotgames.com/docs/lol#data-dragon) · [Role icon pack](https://static.developer.riotgames.com/docs/lol/ranked-positions.zip)
 
