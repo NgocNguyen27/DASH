@@ -1,16 +1,18 @@
 """Combine tournament legality, local team history, and draft heuristics."""
 
 from concurrent.futures.process import BrokenProcessPool
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from draft_room.analysis.draft_score import balance, draft_factors, factor_drivers, pick_rate, role_assignments, role_coverage
 from draft_room.analysis.draft_strategy import DraftStrategy, RolePlans, composition_profile, low_support_detail
 from draft_room.analysis.duo_priority import DuoPlanner
 from draft_room.analysis.fearless_strategy import evaluate_fearless, future_games
+from draft_room.analysis.later_picks import later_pick_effects, later_pick_points
 from draft_room.analysis.macro_strategy import analyze_macro
 from draft_room.analysis.match_model import grid_matchup, sigmoid
 from draft_room.analysis.pick_priority import PickPriority
-from draft_room.analysis.ranking_policy import (LEGACY, SHORTLIST_SCALE, SHORTLIST_SIZE, projections_affect_rank,
+from draft_room.analysis.ranking_policy import (LATER_NET, LATER_WEIGHT, LEGACY, SHORTLIST_SCALE, SHORTLIST_SIZE,
+                            projections_affect_rank,
                             rank_components, rank_key,
                             scout_breakdown, shortlist_priority)
 from draft_room.analysis.recommend_evidence import CATEGORIES, Scouting, evidence_points, reason, record_text, win_rate
@@ -19,6 +21,10 @@ from draft_room.domain.state import ACTIONS, blocked, choice_turn, finished, nex
 from draft_room.grid.history import analytics_history
 
 FLEX_REASON_LABELS = {"Flex lanes", "Flex away from counter"}
+SHOWN_DENIALS = 2
+# Weight the greedy line most heavily and vary a few absolute draft slots to
+# represent uncertainty when two candidates are close.
+PROJECTION_LINES = ((None, .6), (1, .2), (3, .2))
 
 
 def coverage(picks, catalog):
@@ -272,9 +278,7 @@ def projected_factors(state, catalog, home, enemy, matchup):
     average = {}
     locks = {}
     full = True
-    # Weight the greedy line most heavily and vary a few absolute draft slots to
-    # represent uncertainty when two candidates are close.
-    for alternate_slot, weight in ((None, .6), (1, .2), (3, .2)):
+    for alternate_slot, weight in PROJECTION_LINES:
         completed = complete_draft(state, catalog, home, enemy, alternate_slot=alternate_slot)
         full &= len(completed["actions"]) == order_length
         for move in completed["actions"]:
@@ -284,6 +288,56 @@ def projected_factors(state, catalog, home, enemy, matchup):
         for label, points in scoring_factors(completed, catalog, home, enemy, matchup).items():
             average[label] = average.get(label, 0.0) + weight * points
     return average, full, locks
+
+
+def opponent_pick_chances(state, catalog, home, enemy, after):
+    side = other(state["config"]["side"])
+    chances = {}
+    for alternate_slot, weight in PROJECTION_LINES:
+        completed = complete_draft(state, catalog, home, enemy, alternate_slot=alternate_slot)
+        for move in completed["actions"][after + 1:]:
+            if move["side"] == side and move["kind"] == "pick" and move["id"]:
+                chances[move["id"]] = chances.get(move["id"], 0.0) + weight
+    return chances
+
+
+def names(items):
+    return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
+
+
+FEARLESS_EFFECTS = {"deny": "denies {}", "spend": "spends our {}",
+                    "keep": "keeps {} open for us", "leave": "leaves {} open for them"}
+
+
+def series_reasons(row):
+    """One card line per effect instead of a line per projected champion."""
+    result = []
+    later = [entry for entry in row.get("laterPickReasons", []) if entry.get("champion")]
+    denied = [entry["summary"] for entry in later if entry["rawPoints"] > 0][:SHOWN_DENIALS]
+    exposed = [entry["summary"] for entry in later if entry["rawPoints"] < 0][:SHOWN_DENIALS]
+    if denied or exposed:
+        text = " ".join(filter(None, (denied and f"Could deny {names(denied)} in this game.",
+                                      exposed and f"Exposed to {names(exposed)}.")))
+        result.append({"label": "Later pick effect", "text": text, "context": not row.get("laterRankPoints")})
+    groups = {}
+    for entry in [entry for entry in row["fearlessReasons"]
+                  if entry.get("effect") and entry.get("rawPoints", entry["points"])][:3]:
+        groups.setdefault(entry["effect"], []).append(entry["summary"])
+    if groups:
+        text = ", ".join(FEARLESS_EFFECTS[effect].format(names(items)) for effect, items in groups.items())
+        result.append({"label": "Fearless effect", "text": f"Later games: {text}.",
+                       "context": not row.get("fearlessPoints")})
+    return result
+
+
+def weighted_later(rows, total, weight):
+    weighted = [{**entry, "rawPoints": entry["points"], "points": round(entry["points"] * weight, 3),
+                 "weight": weight} for entry in rows]
+    raw = round(sum(entry["points"] for entry in rows), 3)
+    if raw != total:
+        weighted.append(reason("Later pick limit", "Caps the combined later-pick adjustment.",
+                               round((total - raw) * weight, 3)))
+    return weighted
 
 
 def weighted_fearless(rows, weight):
@@ -315,7 +369,7 @@ def recommendation_reasons(row, scouting, home, enemy, config):
     source = "recent GRID games" if config["source"] == "grid" else "demo games"
     count, games = sample["picks"].get(cid, 0), sample["games"]
     stages = row["stageReasons"]
-    signals = row["scoutingReasons"] + row["fearlessReasons"]
+    signals = row["scoutingReasons"]
     flex_reasons = []
     for entry in row["duoReasons"]:
         add(entry["label"], entry["summary"], not entry["points"])
@@ -389,6 +443,7 @@ def recommendation_reasons(row, scouting, home, enemy, config):
 
     result = entries[:3]
     result.insert(0 if row["pickStage"] == "Early pick" else len(result), win_reason)
+    result.extend(series_reasons(row))
     blind_risk = next((entry for entry in row["strategyReasons"] if entry["label"] == "Blind-pick risk"), None)
     if blind_risk:
         result.append({"label": blind_risk["label"], "text": blind_risk["summary"], "context": False})
@@ -413,6 +468,7 @@ class CandidateSlate:
     policy: dict
     stage: str | None
     tuned: bool
+    chances: dict = field(default_factory=dict)
 
 
 def tuned_policy(kind, matchup, scouting, policies):
@@ -445,7 +501,14 @@ def recommendation_candidates(state, prefix, catalog, home, enemy, order, slot, 
         rows = candidates or ranked(*arguments, **settings, include_all=True)
         for row in rows:
             row["roleConflict"] = turn["kind"] == "pick"
-    return CandidateSlate(rows, flex_candidates(candidates), policy, priority.stage, bool(tuned))
+    chances = {}
+    if scouting and turn["kind"] == "pick":
+        chances = opponent_pick_chances(prefix, catalog, home, enemy, slot)
+        for row in (*rows, *candidates):
+            row["laterEvidence"] = later_pick_effects(row, chances, scouting, catalog, config["opponent"],
+                                                      net=LATER_NET)
+            row["laterPoints"] = later_pick_points(row["laterEvidence"])
+    return CandidateSlate(rows, flex_candidates(candidates), policy, priority.stage, bool(tuned), chances)
 
 
 def project_option(prefix, cid, catalog, home, enemy, matchup, baseline, future):
@@ -468,10 +531,15 @@ def rank_option(row, slate, projection):
     policy = slate.policy
     draft_points, fit_points, future_points, total = rank_components(
         swing, row["score"], row["scoutingPoints"], evidence_points(fearless), policy)
+    later_weight = policy.get("later", LATER_WEIGHT)
+    later_points = round(row.get("laterPoints", 0.0) * later_weight, 3)
     return {**row, "draftDelta": swing, "projectedScore": preview, "swingDrivers": drivers,
             "fearlessReasons": weighted_fearless(fearless, policy["fearless"]), "fearlessPoints": future_points,
-            "draftRankPoints": draft_points, "fitRankPoints": fit_points,
-            "rankScore": round(total + row["stagePoints"] + row["duoPoints"] + row["strategyPoints"], 3),
+            "laterPickReasons": weighted_later(row.get("laterEvidence", []), row.get("laterPoints", 0.0),
+                                               later_weight),
+            "laterRankPoints": later_points, "draftRankPoints": draft_points, "fitRankPoints": fit_points,
+            "rankScore": round(total + row["stagePoints"] + row["duoPoints"] + row["strategyPoints"]
+                               + later_points, 3),
             "pickStage": slate.stage, "rankWeights": policy, "rankTuned": slate.tuned,
             "shortlistScale": SHORTLIST_SCALE}
 
@@ -624,7 +692,8 @@ def analyze(state, catalog, db_path, model=None, scouting_data=None, policies=No
         archive = macro_scouting if config["source"] == "grid" else None
         our_plan = next(iter(ally_roles.plans(ours)), {})
         their_plan = next(iter(enemy_roles.plans(theirs)), {})
-        macro = analyze_macro(archive, ours, theirs, our_plan, their_plan, catalog, config["source"])
+        macro = analyze_macro(archive, ours, theirs, our_plan, their_plan, catalog, config["source"],
+                              (config["team"], config["opponent"]))
     return {"nextUs": next_us, "recommendations": options, "forecast": forecast,
             "nextOpponent": next_opponent, "opponentRecommendations": opponent_options, "draftScore": score,
             "lanes": lanes, "compPlans": {side: composition_profile(ours), their_side: composition_profile(theirs)},
@@ -644,7 +713,9 @@ def report(state, analysis, catalog):
     recs = analysis["recommendations"]
     if not next_us:
         if macro := analysis.get("macroStrategy"):
-            first = macro["wins"][0]["action"] if macro["wins"] else macro["composition"]["plan"]
+            headline = (macro.get("patterns") or {}).get("headline")
+            first = (headline + "." if headline else
+                     macro["wins"][0]["action"] if macro["wins"] else macro["composition"]["plan"])
             return f"Draft complete. {first} Open Game plan for matchup notes and record the winner after the game."
         return "Draft complete. Review the lineups and record the winner to advance the series."
     if not recs:

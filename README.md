@@ -59,7 +59,15 @@ python -m draft_room.grid.lane_scouting ..\stl-hackathon-2026-grid-starter --sam
 
 The builder resolves roles from historical rosters and samples positions between minutes 4 and 9. Low jungle proximity means the allied jungler was within 2,000 map units in at most 20% of the usable snapshots. The app shows early gold in those samples. The statistic measures proximity and gold, with contributions from roamers, lane swaps, and enemy pressure still possible. The pick ranking keeps the low-jungle-attention adjustment. Flexible roles and other strategy signals appear as context in **Why?**. Bans use the earlier tuned ban policy and duo-denial weights. Restart Draft Room to load the generated local evidence.
 
-Under Full Fearless, picking a champion makes it unavailable to both teams in every later game of the current series. The strategy compares the projected future availability of champions for each option with their recorded pick usage on both teams and configured allied comfort. The adjustment weights the remaining games by how many are expected to be played under even game odds. An ordinary in-game ban still expires. Later game outcomes and full future drafts are outside this estimate.
+Under Full Fearless, picking a champion makes it unavailable to both teams in every later game of the current series. The strategy compares the projected future availability of champions for each option with their recorded pick usage on both teams and configured allied comfort. The adjustment weights the remaining games by how many are expected to be played under even game odds. An ordinary in-game ban still expires. Later game outcomes and full future drafts are outside this estimate. Each card sums this up in one **Fearless effect** line after the win rate, such as "Later games: denies Azir, keeps Jinx open for us". **Why?** lists the projection for each champion.
+
+For picks, **Later pick effect** names opponent champions that appear in the projected drafts after this slot and that the candidate clearly counters in its lane. Counter strength runs from 0 to 1. Head-to-head records need at least eight games and start counting at a z-score of 1.5, reaching full strength at 3. Lane gold needs at least five games and counts from a shrunk lead of +150 gold near 15 minutes, reaching full strength at +350. When both sources are clear they must agree. Each champion contributes its pick chance × strength, and the total is capped at 1.
+
+The later-pick value is wired into the pick rank with a validated weight, which is currently 0. The replay below selected 0.5 for denial alone on 3,110 validation picks, a +0.10-point change in top-three agreement. On 4,210 holdout picks that weight changed 231 ranks and moved top-three agreement from 17.91% to 17.81% (95% interval −0.36 to +0.18 points). Larger weights lowered agreement on both periods. Subtracting clear counters of the candidate selected a weight of 0. The card line remains for context. These tests measure agreement with recorded pro picks, not the effect of following the advice.
+
+```powershell
+python -m draft_room.backtests.later_picks ..\stl-hackathon-2026-grid-starter
+```
 
 Build the scouting summaries and retrain the win model with the authorized GRID checkout that matches the local import.
 
@@ -76,7 +84,19 @@ On the current import, the 414 held-out games across 182 series yielded a Brier 
 
 ## Game plan after both teams lock
 
-With five picks on each side, the Game plan panel looks for the exact five champions and drafts with one same-role, same-archetype replacement. When the sample is sparse it can also use drafts with two same-role, same-archetype replacements. The panel labels the match counts and shows a match example for each recommendation.
+The **Game plan** panel stays at the top of the board. Until both teams lock five picks, it shows how many picks are in. Once the draft locks, the panel highlights and its **Open game plan** button blinks until you open it. The dialog groups the plan into five tabs:
+
+- **Our comp plan**: the lane to play around, the lane to protect, our jungler's usual route on this champion, whether our support can roam with this bot carry, and the composition plan.
+- **Counter their comp**: the opposing jungler's style (early ganker, standard clear or farm-first), first lane, start side, invade rate and scuttle side, their support's roaming, their strongest lane, and how to play into their composition.
+- **Lane matchups**: Top, Mid/jungle and Bot duo. Each lane looks for GRID games with the same matchup. It prefers games where the junglers (top), the full duos (bot) or the mid/jungle pairs (mid) also match. The card reports gold at 10:00 and 15:00, early lane kills, dives under the outer turret, jungle visits and first turret, and flags rates that stand out from the league. With fewer than three direct games, it compares each champion's usual lane result instead.
+- **Vision & objectives**: Control Wards and vision score by 15:00 in each team's last 12 games with telemetry, compared with the league, plus first dragon, void grubs, Rift Herald and first-turret habits.
+- **Reference games**: comparable drafts with the exact five champions or same-archetype swaps, described below.
+
+Jungle and support tendencies use the team's own games on that champion when it has at least three. Otherwise they use all teams on that champion, then the team's recent games on any champion. Each card names its scope and sample size.
+
+The builder samples player positions every five seconds through 15:00 and ignores players while they are dead. A jungle visit counts when the jungler is in a lane or the river within 2,000 units of an enemy laner who stands between the two outer turrets. A support roam counts between 2:30 and 10:00 when the support is outside bot lane and more than 3,000 units from its bot laner. Control Wards come from purchase events with undone purchases removed. Positions show presence, not intent, so a cover, a river crossing or a lane swap can look like a gank or a roam.
+
+The reference games look for the exact five champions and drafts with one same-role, same-archetype replacement. When the sample is sparse they can also use drafts with two same-role, same-archetype replacements. Each recommendation labels its match counts and shows a match example.
 
 The GRID evidence compares what happened in our composition's wins and losses and scouts what worked for the opponent's composition. It uses first dragon, bot-lane kills and jungle kill credit before 12:00, kills near standing enemy outer turrets before 12:00, and top/jungle and bot/support gold around 15:00. Counts use games with telemetry for that metric. The tower signal identifies possible dive situations from player and turret positions. Composition reads are available in demo mode and when similar GRID drafts are scarce.
 

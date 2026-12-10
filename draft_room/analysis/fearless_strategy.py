@@ -52,11 +52,13 @@ def evaluate_fearless(champion, kind, catalog, comfort, home, enemy, before, aft
             continue
         direction = "more" if diff > 0 else "less"
         extra = " It is on our comfort list." if comfort_cost else ""
-        rows.append(reason("Later pool", f"{catalog.name(cid)} is {direction} likely to be locked "
-                           f"({before.get(cid, 0.0):.0%} → {after.get(cid, 0.0):.0%} of weighted projections). "
-                           f"Our picks {ours}/{own_total}, opponent picks {theirs}/{opponent_total}.{extra}",
-                           points, (f"Could deny {catalog.name(cid)} in later games." if diff > 0
-                                    else f"Could preserve {catalog.name(cid)} for later games.")))
+        champion = catalog.name(cid)
+        effect = ("deny" if points > 0 else "spend") if diff > 0 else ("keep" if points > 0 else "leave")
+        rows.append({**reason(("Deny " if diff > 0 else "Preserve ") + champion,
+                              f"{champion} is {direction} likely to be locked "
+                              f"({before.get(cid, 0.0):.0%} → {after.get(cid, 0.0):.0%} of weighted projections). "
+                              f"Our picks {ours}/{own_total}, opponent picks {theirs}/{opponent_total}.{extra}",
+                              points, champion), "champion": cid, "effect": effect})
     raw = evidence_points(rows)
     capped = min(1.0, max(-1.0, raw))
     if raw != capped:

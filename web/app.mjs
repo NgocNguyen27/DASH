@@ -1,6 +1,6 @@
 import {$, canApply, gridReadyKey, previousDraftKey, showNotice, storageKey, ui} from "./draft/shared.mjs";
 import {renderBoard, renderDraftScore, renderPool} from "./draft/board.mjs";
-import {renderMacro} from "./draft/macro.mjs";
+import {bindGamePlan, renderMacro} from "./draft/macro.mjs";
 import {renderRecommendations, showRecommendation} from "./draft/recommendations.mjs";
 import {bindSettings} from "./draft/settings.mjs";
 
@@ -60,6 +60,7 @@ document.addEventListener("error", event => {
 }, true);
 
 bindSettings(operation);
+bindGamePlan();
 $("#choiceActions").addEventListener("click", event => {
   const button = event.target.closest("[data-axis]");
   const turn = ui.result?.choiceTurn;

@@ -88,7 +88,9 @@ export function showRecommendation(index, opponent = false) {
     ? "Projection unavailable." : signedPoints(row.draftDelta) + " draft points × " + row.rankWeights.draft + " weight.")
     + line("Draft fit and recent priorities", row.fitRankPoints,
       "Shortlist " + row.score.toFixed(2) + " ÷ " + row.shortlistScale + " × " + row.rankWeights.shortlist + " weight.")
-    + line("GRID scouting", row.scoutingPoints) + line("Fearless future pool", row.fearlessPoints)
+    + line("GRID scouting", row.scoutingPoints) + line("Fearless effect", row.fearlessPoints)
+    + (row.kind === "pick" && !row.optionalFlex ? line("Later pick effect", row.laterRankPoints || 0,
+      "Likely opponent picks this champion clearly counters, weighted by projected pick chance.") : "")
     + (row.pickStage ? line(row.pickStage === "Early pick" ? "Early pick priority" : "Late counterpick",
       row.stagePoints, "Slot-specific adjustment.") : "")
     + (row.duoReasons.length ? line("Duo strength and timing", row.duoPoints,
@@ -104,7 +106,10 @@ export function showRecommendation(index, opponent = false) {
     + (row.duoReasons.length && !row.optionalFlex ? list("Lane duo evidence", row.duoReasons, "") : "")
     + (row.strategyReasons?.length ? list("Draft strategy evidence", row.strategyReasons, "") : "")
     + (row.pickStage && !row.optionalFlex ? list("Pick phase evidence", row.stageReasons, "No supported slot-specific evidence for this champion.") : "")
-    + list("Fearless series effect", row.fearlessReasons, "No later Fearless adjustment for this position.")
+    + (row.kind === "pick" && !row.optionalFlex ? list("Later pick effect",
+      row.laterPickReasons || [],
+      "No likely opponent pick after this slot that this champion clearly counters.") : "")
+    + list("Fearless effect", row.fearlessReasons, "No later Fearless adjustment for this position.")
     + '<p class="sample">Small historical samples carry little or zero weight. Ranking adjustments are separate from the win outlook.</p>'
     + list("Shortlist signals", row.shortlistReasons, "This option entered the shortlist on GRID scouting evidence.");
   $("#recommendationDialog").showModal();

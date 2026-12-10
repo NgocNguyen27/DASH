@@ -96,9 +96,10 @@ def make_job(index, state, actual, kind, home, enemy, scouting, model, catalog, 
     slate = recommendation_candidates(state, state, catalog, home, enemy, order, slot, matchup, scouting,
                                       policies, role_context, role_patch=state.get("historicalPatch"))
     fields = ("id", "score", "scoutingPoints", "stagePoints", "duoPoints", "strategyPoints", "primaryFit")
+    later = ("laterPoints",) if kind == "pick" and slate.chances else ()
 
     def compact(row):
-        return {key: row[key] for key in fields}
+        return {key: row[key] for key in fields + later}
 
     width = max(shortlist_sizes, default=SHORTLIST_SIZE)
     flexes = slate.flexes if audit_ranked else slate.flexes[:4]

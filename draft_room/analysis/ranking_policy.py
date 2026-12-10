@@ -10,6 +10,10 @@ RANK_VERSION = 1
 SHORTLIST_SIZE = 12
 SHORTLIST_SCALE = 24.0
 SCOUT_CAP = 2.0
+# Rank points per unit of later-pick denial. Selected on the validation period by
+# draft_room.backtests.later_picks and checked on the final-quarter holdout.
+LATER_WEIGHT = 0.0
+LATER_NET = False
 
 LEGACY = {"draft": 1.0, "shortlist": 0.0, "fearless": 1.0,
           "scouting": dict.fromkeys(CATEGORIES, 1.0)}

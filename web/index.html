@@ -56,6 +56,17 @@
         </section>
       </div>
       <section class="board" aria-label="Draft board">
+        <section id="gamePlan" class="card game-plan" data-state="locked" aria-labelledby="gamePlanTitle">
+          <div class="game-plan-head">
+            <span class="game-plan-icon" aria-hidden="true"></span>
+            <div class="game-plan-text">
+              <h2 id="gamePlanTitle">Game plan</h2>
+              <p id="gamePlanStatus" aria-live="polite">Lock the draft to see the game plan.</p>
+            </div>
+            <button type="button" id="gamePlanButton" class="button game-plan-open" hidden>Open game plan</button>
+          </div>
+          <div id="gamePlanProgress" class="game-plan-progress" role="progressbar" aria-label="Picks locked" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0"><span></span></div>
+        </section>
         <section id="draftScore" class="card draft-score" aria-labelledby="draftScoreTitle" hidden>
           <div class="score-head">
             <h2 id="draftScoreTitle">Draft edge</h2>
@@ -73,10 +84,6 @@
             </dl>
             <p id="matchOutlookNote" class="score-note"></p>
           </section>
-        </section>
-        <section id="macroStrategy" class="card macro-strategy" aria-labelledby="macroTitle" hidden>
-          <h2 id="macroTitle">Game plan</h2>
-          <div id="macroContent"></div>
         </section>
         <section id="fearlessTray" class="fearless-tray" aria-label="Champions locked by Fearless Draft" hidden></section>
         <section class="card pool">
@@ -146,6 +153,15 @@
       <div class="form-error" id="settingsError" role="alert"></div>
       <div class="dialog-foot"><button type="button" class="button ghost" id="resetSeries">New series</button><button type="submit" class="button accent">Save settings</button></div>
     </form>
+  </dialog>
+  <dialog id="gamePlanDialog" class="game-plan-dialog" aria-labelledby="gamePlanDialogTitle">
+    <div class="dialog-head">
+      <div><h2 id="gamePlanDialogTitle">Game plan</h2><p id="gamePlanSubtitle"></p></div>
+      <button type="button" class="button ghost close-dialog" aria-label="Close game plan">×</button>
+    </div>
+    <div id="gamePlanHeadline" class="plan-headline"></div>
+    <div id="gamePlanTabs" class="plan-tabs" role="tablist" aria-label="Game plan categories"></div>
+    <div id="gamePlanBody" class="plan-body" role="tabpanel" tabindex="0"></div>
   </dialog>
   <dialog id="resultDialog">
     <div class="dialog-head"><div><h2>Record game result</h2><p>Choose the winner to advance the series.</p></div><button type="button" class="button ghost close-dialog" aria-label="Close results">×</button></div>

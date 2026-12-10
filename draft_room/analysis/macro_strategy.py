@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from draft_room.analysis.draft_strategy import (
     DIVE, HYPERCARRY, PEEL, POKE, SIDE_PRESSURE, composition_profile,
 )
+from draft_room.analysis.game_patterns import analyze_patterns
 from draft_room.domain.champions import ENGAGE, FRONTLINE, ROLES
 
 ARCHETYPES = {
@@ -183,17 +184,20 @@ def composition_read(ours, opponents):
     }
 
 
-def analyze_macro(archive, ours, opponents, our_plan, their_plan, catalog, source):
+def analyze_macro(archive, ours, opponents, our_plan, their_plan, catalog, source, teams=("", "")):
     own = comparable_drafts(archive or [], ours, our_plan, catalog)
     rival = comparable_drafts(archive or [], opponents, their_plan, catalog)
     wins = [entry for entry in own if entry[0]["win"]]
     losses = [entry for entry in own if not entry[0]["win"]]
     rival_wins = [entry for entry in rival if entry[0]["win"]]
     rival_losses = [entry for entry in rival if not entry[0]["win"]]
+    patterns = analyze_patterns(archive, our_plan, their_plan, catalog, teams) if archive else None
     return {"source": "demo" if source == "demo" else "grid" if archive is not None else "missing",
             "ours": summarize(own), "opponent": summarize(rival),
             "wins": recommendations(wins, losses, WIN_PATTERNS, "wins"),
             "losses": recommendations(losses, wins, LOSS_PATTERNS, "losses"),
             "warnings": recommendations(rival_wins or rival, rival_losses if rival_wins else [], WIN_PATTERNS,
                                         "opponent wins" if rival_wins else "opponent games", opposing=True),
-            "composition": composition_read(ours, opponents)}
+            "composition": composition_read(ours, opponents),
+            "profiles": {"ours": composition_profile(ours), "opponent": composition_profile(opponents)},
+            "patterns": patterns}
