@@ -3,41 +3,30 @@ import {$, canApply, champName, escapeHtml, portrait, roleIcon, signedPoints, ui
 
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
-function center(rect) {
-  return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
-}
-
-function collapsed(rect, target) {
-  const point = center(rect);
-  return {opacity: 0, transform: `translate(${target.x - point.x}px, ${target.y - point.y}px) scale(.09)`};
-}
-
 function showLoading(host, message, error) {
   const state = error ? "error" : "loading";
   if (host.dataset.analysisState === state) return;
-  const origin = host.getBoundingClientRect();
-  const outgoing = reducedMotion.matches ? [] : [...host.querySelectorAll(":scope > .rec")].map(card =>
-    ({card: card.cloneNode(true), rect: card.getBoundingClientRect()}));
+  const folder = error || reducedMotion.matches ? null : host.querySelector(":scope > .rec-folder");
+  const title = folder && host.querySelector(":scope > .rec-title");
+  const height = folder ? host.offsetHeight : 0;
   host.dataset.analysisState = state;
   host.innerHTML = error ? '<p class="sample">Analysis unavailable.</p>'
-    : '<div class="recommendation-loading" role="status"><span class="analysis-spinner" aria-hidden="true"></span>'
-      + '<p class="sample">' + escapeHtml(message) + '</p></div>';
-  if (!outgoing.length) return;
+    : '<div class="recommendation-loading" role="status" aria-label="' + escapeHtml(message) + '">'
+      + '<i class="rec-skeleton-title" aria-hidden="true"></i>'
+      + '<div class="rec-skeleton-tabs" aria-hidden="true"><i></i><i></i><i></i></div>'
+      + '<div class="rec-skeleton-panel" aria-hidden="true"><i></i><i></i><i></i><i></i></div></div>';
+  if (!folder) return;
 
-  const target = center((host.querySelector(".analysis-spinner") || host).getBoundingClientRect());
   const layer = document.createElement("div");
   layer.className = "recommendation-exit";
   layer.inert = true;
   layer.setAttribute("aria-hidden", "true");
-  const effects = outgoing.map(({card, rect}, index) => {
-    Object.assign(card.style, {left: (rect.left - origin.left) + "px", top: (rect.top - origin.top) + "px",
-      width: rect.width + "px"});
-    layer.append(card);
-    return card.animate([{opacity: 1, transform: "none"}, collapsed(rect, target)],
-      {duration: 190, delay: Math.min(index, 3) * 22, easing: "ease-in", fill: "forwards"}).finished;
-  });
+  layer.style.height = height + "px";
+  for (const element of folder.querySelectorAll("[id]")) element.removeAttribute("id");
+  layer.append(title, folder);
   host.append(layer);
-  Promise.allSettled(effects).then(() => layer.remove());
+  layer.animate([{opacity: 1, transform: "none"}, {opacity: 0, transform: "translateY(-8px)"}],
+    {duration: 180, easing: "ease-out", fill: "forwards"}).finished.then(() => layer.remove(), () => layer.remove());
 }
 
 export function renderRecommendationLoading(error) {
@@ -52,9 +41,8 @@ function renderCardReasons(rows) {
 
 function renderOptions(target, action, rows, opponent = false) {
   const host = $(target);
-  const spinner = host.querySelector(".analysis-spinner");
-  const from = spinner && !reducedMotion.matches ? center(spinner.getBoundingClientRect()) : null;
-  const outgoing = host.querySelector(".recommendation-exit");
+  const loading = host.querySelector(":scope > .recommendation-loading");
+  const outgoing = host.querySelector(":scope > .recommendation-exit");
   host.dataset.analysisState = "ready";
   if (ui.result.choiceTurn) {
     host.innerHTML = '<p class="sample">Waiting for Right of Choice.</p>';
@@ -69,29 +57,84 @@ function renderOptions(target, action, rows, opponent = false) {
     const name = champName(row.id);
     const applyLabel = "Record " + (opponent ? "opponent " : "our ") + row.kind + " " + name;
     const lane = row.optionalFlex ? "Optional flex" : row.primaryLane ? roleIcon(row.primaryLane, row.primaryLane) : "";
-    return '<div class="rec' + (row.optionalFlex ? " flex-rec" : index === 0 ? " primary-rec" : "") + '">'
-      + '<button type="button" class="rec-select" data-apply-recommendation="' + index
-      + '" aria-label="' + escapeHtml(applyLabel) + '"' + (canApply(action, row.id) ? "" : " disabled") + '>'
-      + '<span class="rec-portrait">' + portrait(row.id) + '</span><span class="rec-name">' + escapeHtml(name)
-      + (lane ? '<small class="rec-lane">' + lane + '</small>' : '') + '</span>'
-      + '<span class="rec-impact' + swingClass + '">' + impact + '</span>'
-      + '<span class="rec-summary">' + renderCardReasons(row.cardReasons) + '</span></button>'
+    return '<article role="tabpanel" id="' + host.id + '-panel-' + index + '" aria-labelledby="' + host.id + '-tab-' + index
+      + '" class="rec recommendation-detail' + (row.optionalFlex ? " flex-rec" : index === 0 ? " primary-rec" : "") + '" hidden>'
+      + '<div class="rec-detail-heading"><div class="rec-name">' + escapeHtml(name)
+      + (lane ? '<small class="rec-lane">' + lane + '</small>' : '') + '</div>'
+      + '<div class="rec-impact' + swingClass + '">' + impact + '</div>'
       + '<button type="button" class="rec-why" data-recommendation="' + index
-      + '" aria-label="Why ' + escapeHtml((opponent ? "opponent " : "") + row.kind + ' ' + name) + '?">Why?</button></div>';
+      + '" aria-label="Why ' + escapeHtml((opponent ? "opponent " : "") + row.kind + ' ' + name) + '?" title="Why?">?</button></div>'
+      + '<div class="rec-summary" tabindex="0">' + renderCardReasons(row.cardReasons) + '</div>'
+      + '<div class="rec-detail-actions"><button type="button" class="button subtle" data-apply-recommendation="' + index
+      + '" aria-label="' + escapeHtml(applyLabel) + '"' + (canApply(action, row.id) ? "" : " disabled") + '>'
+      + (row.kind === "pick" ? "Pick " : "Ban ") + escapeHtml(name) + '</button></div></article>';
   });
   const fallback = action ? '<p class="sample">No ranked options for this slot.</p>' : "";
-  const hint = canApply(action) ? "Click to record" : "Draft Edge swing";
   const stage = rows[0]?.pickStage;
   const title = label + (stage ? " · " + stage : "");
-  host.innerHTML = '<div class="rec-title">' + title
-    + (cards.length ? '<span class="rec-basis">' + hint + '</span>' : '') + '</div>'
-    + (cards.join("") || fallback);
+  const tabs = rows.map((row, index) => {
+    const label = escapeHtml(champName(row.id));
+    const actionAttrs = canApply(action, row.id) && row.kind === action.kind
+      ? ' data-apply-recommendation="' + index + '" aria-description="Press Enter to ' + row.kind + '."'
+        + ' title="Click to ' + row.kind + ' ' + label + '"'
+      : '';
+    return '<button type="button" role="tab"'
+      + (row.optionalFlex ? ' class="flex-tab"' : index === 0 ? ' class="primary-tab"' : '') + ' id="' + host.id + '-tab-' + index
+      + '" data-rec-tab="' + index + '" aria-controls="' + host.id + '-panel-' + index
+      + '"' + actionAttrs + '><span class="rec-portrait">' + portrait(row.id) + '</span><span>' + label + '</span></button>';
+  }).join("");
+  host.innerHTML = '<div class="rec-title">' + title + '</div>'
+    + (tabs ? '<div class="rec-folder"><div class="rec-tabs" role="tablist" aria-label="' + (opponent ? "Opponent candidates" : "Draft candidates") + '">'
+      + tabs + '</div>' + cards.join("") + '</div>' : fallback);
+  const folder = host.querySelector(":scope > .rec-folder");
+  if (folder) selectRecommendation(host, 0);
   if (outgoing) host.append(outgoing);
-  if (from) {
-    [...host.querySelectorAll(":scope > .rec")].forEach((card, index) => {
-      card.animate([collapsed(card.getBoundingClientRect(), from), {opacity: 1, transform: "none"}],
-        {duration: 270, delay: (outgoing ? 100 : 0) + Math.min(index, 4) * 38,
-          easing: "cubic-bezier(.2,.75,.35,1)", fill: "backwards"});
+  if (loading && folder && !reducedMotion.matches) {
+    const delay = outgoing ? 60 : 0;
+    folder.animate([{opacity: 0, transform: "translateY(4px)"}, {opacity: 1, transform: "none"}],
+      {duration: 160, delay, easing: "ease-out", fill: "backwards"});
+    for (const [index, tab] of [...folder.querySelectorAll("[data-rec-tab]")].entries()) {
+      tab.animate([{opacity: 0, transform: "translateY(5px)", visibility: "hidden"},
+        {opacity: 1, transform: "none", visibility: "visible"}],
+        {duration: 190, delay: delay + 60 * index, easing: "ease-out", fill: "backwards"});
+    }
+  }
+}
+
+function selectRecommendation(host, index, focus = false) {
+  const tabs = [...host.querySelectorAll(":scope > .rec-folder .rec-tabs > button")];
+  for (const [i, tab] of tabs.entries()) {
+    const selected = i === index;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    const panel = document.getElementById(tab.getAttribute("aria-controls"));
+    panel.hidden = !selected;
+  }
+  if (focus) tabs[index].focus();
+}
+
+export function bindRecommendationTabs() {
+  for (const host of [$("#recommendations"), $("#opponentRecommendations")]) {
+    host.addEventListener("pointermove", event => {
+      const tab = event.target.closest("[data-rec-tab]");
+      if (event.pointerType === "mouse" && tab && tab.getAttribute("aria-selected") !== "true") {
+        selectRecommendation(host, Number(tab.dataset.recTab));
+      }
+    });
+    host.addEventListener("click", event => {
+      const tab = event.target.closest("[data-rec-tab]");
+      if (tab) selectRecommendation(host, Number(tab.dataset.recTab));
+    });
+    host.addEventListener("keydown", event => {
+      const tab = event.target.closest("[data-rec-tab]");
+      if (!tab) return;
+      const current = Number(tab.dataset.recTab);
+      const last = tab.parentElement.children.length - 1;
+      const next = {ArrowRight: current === last ? 0 : current + 1,
+        ArrowLeft: current ? current - 1 : last, Home: 0, End: last}[event.key];
+      if (next == null) return;
+      event.preventDefault();
+      selectRecommendation(host, next, true);
     });
   }
 }

@@ -97,7 +97,13 @@
       </div>
       <div id="steps" class="steps" aria-label="Tournament pick and ban sequence"></div>
     </section>
-    <div class="workspace">
+    <nav id="workspaceViews" class="workspace-views" aria-label="Draft panels">
+      <button type="button" class="button subtle" data-workspace-view="board" aria-pressed="true" aria-controls="championPool">Pool</button>
+      <button type="button" class="button subtle" data-workspace-view="ours" aria-pressed="false">Assistant</button>
+      <button type="button" class="button subtle" data-workspace-view="opponent" aria-pressed="false">Opponent</button>
+      <button type="button" class="button subtle" data-workspace-view="edge" aria-pressed="false">Edge</button>
+    </nav>
+    <div class="workspace" data-view="board">
       <div class="side-column our-column">
         <article id="ourTeam" class="team card" aria-label="Our team draft"></article>
         <section class="analysis-card card our-analysis" aria-labelledby="assistantTitle">
@@ -107,17 +113,6 @@
         </section>
       </div>
       <section class="board" aria-label="Draft board">
-        <section id="gamePlan" class="card game-plan" data-state="locked" aria-labelledby="gamePlanTitle">
-          <div class="game-plan-head">
-            <span class="game-plan-icon" aria-hidden="true"></span>
-            <div class="game-plan-text">
-              <h2 id="gamePlanTitle">Game plan</h2>
-              <p id="gamePlanStatus" aria-live="polite">Lock the draft to see the game plan.</p>
-            </div>
-            <button type="button" id="gamePlanButton" class="button game-plan-open" hidden>Open game plan</button>
-          </div>
-          <div id="gamePlanProgress" class="game-plan-progress" role="progressbar" aria-label="Picks locked" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0"><span></span></div>
-        </section>
         <section id="draftScore" class="card draft-score" aria-labelledby="draftScoreTitle">
           <div class="score-head">
             <h2 id="draftScoreTitle">Draft edge</h2>
@@ -153,15 +148,14 @@
           </div>
           </div>
         </section>
-        <section id="fearlessTray" class="fearless-tray" aria-label="Champions locked by Fearless Draft" hidden></section>
-        <section class="card pool">
+        <section id="championPool" class="card pool">
           <div class="pool-head">
             <div><h2>Champion pool</h2><p id="poolHint">Select a champion to record the current action.</p></div>
             <label class="search"><span aria-hidden="true">⌕</span><input type="search" id="champSearch" placeholder="Search champions" aria-label="Search champions"></label>
           </div>
           <div class="pool-tools">
             <div class="filters" id="filters" role="group" aria-label="Champion role">
-              <button type="button" data-role="All" aria-pressed="true">All roles</button>
+              <button type="button" data-role="All" aria-label="All roles" aria-pressed="true">All</button>
               <button type="button" data-role="Top" aria-label="Top" title="Top" aria-pressed="false"><img class="role-icon" src="/roles/top.png" alt=""></button>
               <button type="button" data-role="Jungle" aria-label="Jungle" title="Jungle" aria-pressed="false"><img class="role-icon" src="/roles/jungle.png" alt=""></button>
               <button type="button" data-role="Mid" aria-label="Mid" title="Mid" aria-pressed="false"><img class="role-icon" src="/roles/mid.png" alt=""></button>
@@ -170,14 +164,25 @@
             </div>
             <div class="pool-options">
               <div class="composition-filter">
-                <label for="compositionFilter">Composition</label>
-                <select id="compositionFilter"><option value="">Any trait</option></select>
+                <select id="compositionFilter" aria-label="Composition"><option value="">All traits</option></select>
               </div>
               <label class="available"><input type="checkbox" id="availableOnly" checked> Available only</label>
             </div>
           </div>
+          <section id="fearlessTray" class="fearless-tray" aria-label="Champions locked by Fearless Draft" hidden></section>
           <div id="champGrid" class="champ-grid" aria-label="Champions"></div>
           <div class="pool-foot"><span id="poolCount"></span><button class="button ghost" type="button" id="skipButton" hidden>Skip ban</button></div>
+        </section>
+        <section id="gamePlan" class="card game-plan" aria-labelledby="gamePlanTitle" hidden>
+          <div class="game-plan-head">
+            <span class="game-plan-icon" aria-hidden="true"></span>
+            <div class="game-plan-text">
+              <h2 id="gamePlanTitle">Game plan</h2>
+              <p id="gamePlanStatus" role="status">Preparing the game plan…</p>
+            </div>
+            <button type="button" id="gamePlanButton" class="button game-plan-open" aria-haspopup="dialog" aria-controls="gamePlanDialog" hidden>Open game plan</button>
+          </div>
+          <button type="button" id="retryGamePlan" class="button subtle" hidden>Retry analysis</button>
         </section>
       </section>
       <div class="side-column opponent-column">
@@ -189,7 +194,7 @@
         </section>
       </div>
     </div>
-    <footer>Draft Room isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc. Champion artwork via Data Dragon.</footer>
+    <footer class="draft-footer"><details><summary>Credits</summary><p>Draft Room isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc. Champion artwork via Data Dragon.</p></details></footer>
     </div>
   </main>
   <dialog id="coachDialog" class="coach" aria-labelledby="coachTitle">
@@ -248,7 +253,7 @@
       <div class="dialog-foot"><button type="button" class="button ghost close-dialog">Cancel</button><button type="submit" class="button accent" id="saveSettings">Save settings</button></div>
     </form>
   </dialog>
-  <dialog id="gamePlanDialog" class="game-plan-dialog" aria-labelledby="gamePlanDialogTitle">
+  <dialog id="gamePlanDialog" aria-labelledby="gamePlanDialogTitle">
     <div class="dialog-head">
       <div><h2 id="gamePlanDialogTitle">Game plan</h2><p id="gamePlanSubtitle"></p></div>
       <button type="button" class="button ghost close-dialog" aria-label="Close game plan">×</button>

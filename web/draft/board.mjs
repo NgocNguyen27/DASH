@@ -106,9 +106,6 @@ export function renderBoard() {
     panel.dataset.side = choiceTurn ? "" : side;
     panel.classList.toggle("is-next", next?.side === side);
     const plans = !choiceTurn && ui.result.analysis?.compPlans?.[side] || [];
-    const lowSupport = choiceTurn ? [] : Object.entries(ui.result.analysis?.lanes?.[side] || {})
-      .filter(([, lane]) => lane.lowSupport)
-      .map(([cid, lane]) => '<span title="' + escapeHtml(lane.lowSupport) + '">' + escapeHtml(lane.role + " · " + champName(cid)) + '</span>');
     const sideLabel = choiceTurn ? "Side pending" : titleCase(side) + " side" + (sides.first === side ? " · First pick" : "");
     const name = teamName(side);
     const key = selector === "#ourTeam" ? "team" : "opponent";
@@ -122,7 +119,6 @@ export function renderBoard() {
       + '<div class="picks" aria-label="Picks">' + renderSlots(side, "pick") + '</div>'
       + '<div class="ban-row"><span>BANS</span><div class="bans">' + renderSlots(side, "ban") + '</div></div>'
       + (plans.length ? '<p class="sample comp-plans">' + escapeHtml(plans.join(" · ")) + '</p>' : "")
-      + (lowSupport.length ? '<p class="sample comp-plans">Low jungle attention · ' + lowSupport.join(", ") + '</p>' : "")
       + teamComposition(key, picks, flyoutState(panel, ".team-composition"));
   }
 
@@ -164,10 +160,9 @@ function popText(selector, value) {
   if (!value || reducedMotion.matches) return;
   field.getAnimations().forEach(animation => animation.cancel());
   field.animate([
-    {opacity: .35, transform: "translateY(3px) scale(.92)"},
-    {opacity: 1, transform: "translateY(0) scale(1.08)", offset: .6},
+    {opacity: .35, transform: "scale(.9)"},
     {opacity: 1, transform: "none"},
-  ], {duration: 320, easing: "ease-out"});
+  ], {duration: 280, easing: "cubic-bezier(.16,1,.3,1)"});
 }
 
 export function renderDraftScore(error = "") {

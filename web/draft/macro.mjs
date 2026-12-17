@@ -1,4 +1,4 @@
-import {$, escapeHtml, ui} from "./shared.mjs";
+import {$, champName, escapeHtml, ui} from "./shared.mjs";
 
 const TABS = [
   ["ours", "Our comp plan"],
@@ -8,7 +8,7 @@ const TABS = [
   ["history", "Reference games"],
 ];
 const VERDICTS = {advantage: "Advantage", disadvantage: "Disadvantage", even: "Even", unknown: "No data"};
-const plan = {tab: "ours", seen: ""};
+const plan = {tab: "ours", key: "", viewedKey: "", macro: null};
 
 function matchSummary(scout) {
   if (!scout.matches) return "No comparable drafts";
@@ -92,6 +92,19 @@ function compositionCard(macro, opposing) {
   };
 }
 
+function earlyJungleNotes() {
+  const {state, finished, analysis} = ui.result;
+  const side = finished ? state.games.at(-1)?.side : state.config.side;
+  return Object.entries(analysis.lanes?.[side] || {})
+    .filter(([, lane]) => lane.lowSupport)
+    .map(([id, lane]) => ({
+      title: lane.role + " · " + champName(id),
+      action: "Consider pathing away early if the lane matchup and enemy dive threat allow it.",
+      scope: "Historical GRID lane samples",
+      evidence: [lane.lowSupport],
+    }));
+}
+
 function tabContent(macro, tab) {
   const patterns = macro.patterns;
   const missing = missingPatterns(macro);
@@ -100,7 +113,9 @@ function tabContent(macro, tab) {
     const execution = {title: "Execution risk · " + read.execution, action: read.fallback,
       tone: read.risks.length ? "risk" : "info", evidence: read.risks,
       scope: "Fallback and coordination checks · kit estimates"};
+    const jungle = earlyJungleNotes();
     return section("Win condition", [compositionCard(macro, false), execution], "")
+      + (jungle.length ? section("Early jungle allocation", jungle, "") : "")
       + section("Opening and lane evidence", patterns?.plan || [], missing);
   }
   if (tab === "counter") {
@@ -130,7 +145,7 @@ function tabContent(macro, tab) {
 
 function tabCount(macro, tab) {
   const patterns = macro.patterns || {};
-  return {ours: (patterns.plan || []).length + 2, counter: (patterns.counter || []).length + 1,
+  return {ours: (patterns.plan || []).length + earlyJungleNotes().length + 2, counter: (patterns.counter || []).length + 1,
     lanes: (patterns.lanes || []).length, vision: (patterns.vision || []).length,
     history: macro.wins.length + macro.losses.length + macro.warnings.length}[tab];
 }
@@ -140,17 +155,18 @@ function headline(macro) {
 }
 
 function draftKey() {
-  const {state, finished} = ui.result;
+  const {seriesId, state, finished} = ui.result;
   const actions = finished ? state.games.at(-1)?.actions || [] : state.actions;
-  return {key: actions.map(move => move.kind + ":" + (move.id || "")).join("|"),
+  const game = state.games.length + (finished ? 0 : 1);
+  return {key: [seriesId, game, ...actions.map(move => move.kind + ":" + (move.id || ""))].join("|"),
     picks: actions.filter(move => move.kind === "pick" && move.id).length};
 }
 
-function renderDialog(macro) {
+function renderPlan(macro) {
   const {team, opponent} = ui.result.state.config;
   $("#gamePlanSubtitle").textContent = team + " vs " + opponent;
   $("#gamePlanHeadline").innerHTML = '<span>Primary focus</span><strong>' + escapeHtml(headline(macro)) + "</strong>";
-  $("#gamePlanTabs").innerHTML = TABS.map(([id, label]) => '<button type="button" role="tab" id="plan-tab-' + id
+  $("#gamePlanTabs").innerHTML = TABS.map(([id, label]) => '<button type="button" role="tab" aria-controls="gamePlanBody" id="plan-tab-' + id
     + '" data-plan-tab="' + id + '" aria-selected="' + (plan.tab === id) + '" tabindex="' + (plan.tab === id ? 0 : -1)
     + '">' + escapeHtml(label) + '<span class="plan-count">' + tabCount(macro, id) + "</span></button>").join("");
   $("#gamePlanBody").setAttribute("aria-labelledby", "plan-tab-" + plan.tab);
@@ -163,49 +179,89 @@ function renderDialog(macro) {
   }
 }
 
-export function renderMacro() {
+export function showWorkspaceView(view) {
+  $(".workspace").dataset.view = view;
+  for (const button of $("#workspaceViews").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.workspaceView === view));
+  }
+}
+
+export function renderMacro(error = "") {
   const macro = ui.result.analysis?.macroStrategy;
   const panel = $("#gamePlan");
+  const dialog = $("#gamePlanDialog");
+  const pool = $("#championPool");
+  const navigation = $("#workspaceViews");
   const {key, picks} = draftKey();
+  const locked = picks === 10;
+  const wasLocked = !panel.hidden;
+  if (wasLocked !== locked) showWorkspaceView("board");
+  panel.hidden = !locked;
+  pool.hidden = locked;
+  const boardButton = navigation.querySelector("[data-workspace-view=board]");
+  boardButton.textContent = locked ? "Game plan" : "Pool";
+  boardButton.setAttribute("aria-controls", locked ? panel.id : pool.id);
+  for (const button of navigation.querySelectorAll('[data-workspace-view="ours"], [data-workspace-view="opponent"]')) {
+    button.hidden = locked;
+  }
+  if (!locked || !macro) {
+    if (!locked) plan.key = "";
+    plan.macro = null;
+    if (dialog.open) dialog.close();
+  }
+  if (!locked) return;
   const ready = Boolean(macro);
-  panel.dataset.state = ready ? (plan.seen === key ? "ready" : "new") : "locked";
+  panel.setAttribute("aria-busy", String(!ui.result.analysis && !error));
   $("#gamePlanButton").hidden = !ready;
-  $("#gamePlanProgress").hidden = ready;
-  $("#gamePlanProgress").setAttribute("aria-valuenow", String(picks));
-  $("#gamePlanProgress span").style.width = (picks * 10) + "%";
-  $("#gamePlanStatus").innerHTML = ready
-    ? "<strong>Game plan is ready.</strong> " + escapeHtml(headline(macro))
-    : !ui.result.analysis && picks === 10 ? "Preparing the game plan…"
-    : "Lock the draft to see the game plan · " + picks + "/10 picks locked";
-  if (!ready && $("#gamePlanDialog").open) $("#gamePlanDialog").close();
-  if (ready && $("#gamePlanDialog").open) renderDialog(macro);
+  $("#retryGamePlan").hidden = ready || !error;
+  panel.dataset.state = !ready ? "locked" : plan.viewedKey === key ? "ready" : "new";
+  $("#gamePlanStatus").textContent = ready ? headline(macro)
+    : error || (ui.result.analysis ? "Game plan is unavailable for this draft." : "Preparing the game plan…");
+  if (!ready) return;
+  if (plan.key !== key) plan.tab = "ours";
+  if (plan.key !== key || plan.macro !== macro) {
+    plan.key = key;
+    plan.macro = macro;
+    if (dialog.open) {
+      renderPlan(macro);
+      $("#gamePlanBody").scrollTop = 0;
+    }
+  }
 }
 
 export function bindGamePlan() {
-  $("#gamePlanButton").addEventListener("click", () => {
-    const macro = ui.result?.analysis?.macroStrategy;
-    if (!macro) return;
-    plan.seen = draftKey().key;
-    renderDialog(macro);
-    $("#gamePlanDialog").showModal();
-    renderMacro();
+  const dialog = $("#gamePlanDialog");
+  const panel = $("#gamePlan");
+  panel.addEventListener("click", () => {
+    if (!plan.macro || dialog.open) return;
+    renderPlan(plan.macro);
+    dialog.showModal();
+    plan.viewedKey = plan.key;
+    panel.dataset.state = "ready";
+    $("#gamePlanBody").scrollTop = 0;
   });
+  $("#workspaceViews").addEventListener("click", event => {
+    const button = event.target.closest("[data-workspace-view]");
+    if (button) showWorkspaceView(button.dataset.workspaceView);
+  });
+  const select = id => {
+    if (!plan.macro) return;
+    plan.tab = id;
+    renderPlan(plan.macro);
+    $("#gamePlanBody").scrollTop = 0;
+    $("#plan-tab-" + id).focus();
+  };
   $("#gamePlanTabs").addEventListener("click", event => {
     const button = event.target.closest("[data-plan-tab]");
-    const macro = ui.result?.analysis?.macroStrategy;
-    if (!button || !macro) return;
-    plan.tab = button.dataset.planTab;
-    renderDialog(macro);
-    $("#plan-tab-" + plan.tab).focus();
+    if (button) select(button.dataset.planTab);
   });
   $("#gamePlanTabs").addEventListener("keydown", event => {
-    const step = {ArrowRight: 1, ArrowLeft: -1}[event.key];
-    const macro = ui.result?.analysis?.macroStrategy;
-    if (!step || !macro) return;
     const index = TABS.findIndex(([id]) => id === plan.tab);
-    plan.tab = TABS[(index + step + TABS.length) % TABS.length][0];
-    renderDialog(macro);
-    $("#plan-tab-" + plan.tab).focus();
+    const last = TABS.length - 1;
+    const next = {ArrowRight: index === last ? 0 : index + 1, ArrowLeft: index ? index - 1 : last,
+      Home: 0, End: last}[event.key];
+    if (next == null) return;
     event.preventDefault();
+    select(TABS[next][0]);
   });
 }

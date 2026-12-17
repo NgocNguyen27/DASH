@@ -2,7 +2,7 @@ import {$, canApply, showNotice, ui} from "./draft/shared.mjs";
 import {bindCoaching, renderCoaching} from "./draft/coaching.mjs";
 import {renderBoard, renderDraftScore, renderPool} from "./draft/board.mjs";
 import {bindGamePlan, renderMacro} from "./draft/macro.mjs";
-import {renderRecommendationLoading, renderRecommendations, showRecommendation} from "./draft/recommendations.mjs";
+import {bindRecommendationTabs, renderRecommendationLoading, renderRecommendations, showRecommendation} from "./draft/recommendations.mjs";
 import {bindSettings} from "./draft/settings.mjs";
 import {bindSeries, renderSeriesGames} from "./series.mjs";
 
@@ -24,7 +24,7 @@ function renderAnalysis(error = "") {
     $(panel).setAttribute("aria-busy", String(waiting));
   }
   renderDraftScore(error);
-  renderMacro();
+  renderMacro(error);
   renderCoaching();
   if (pending) {
     renderRecommendationLoading(error);
@@ -129,9 +129,11 @@ const series = bindSeries(api, result => {
   loadAnalysis();
 });
 $("#retryAnalysis").addEventListener("click", loadAnalysis);
+$("#retryGamePlan").addEventListener("click", loadAnalysis);
 bindSettings(operation, series.create);
 bindGamePlan();
 bindCoaching();
+bindRecommendationTabs();
 $("#choiceActions").addEventListener("click", event => {
   const button = event.target.closest("[data-axis]");
   const turn = ui.result?.choiceTurn;
@@ -149,6 +151,7 @@ for (const [selector, opponent] of [["#recommendations", false], ["#opponentReco
     }
     const choice = event.target.closest("[data-apply-recommendation]");
     if (!choice || choice.disabled) return;
+    if (choice.hasAttribute("data-rec-tab") && event.pointerType === "touch") return;
     const {analysis} = ui.result;
     const rows = opponent ? analysis.opponentRecommendations : analysis.recommendations;
     const action = opponent ? analysis.nextOpponent : analysis.nextUs;
