@@ -15,7 +15,7 @@ from urllib.parse import parse_qsl, quote, urlsplit
 from draft_room.analysis.coach import analyze, is_explanation_question, local_answer, report
 from draft_room.analysis.match_model import MODEL_FILE, load_model
 from draft_room.analysis.ranking_policy import FINAL_FILE, RANK_FILE, load_final_ranking, load_ranking, with_final
-from draft_room.domain.champions import Catalog, ROLES
+from draft_room.domain.champions import Catalog, COMPOSITION_TRAITS, ROLES
 from draft_room.domain.state import chat_moves, default_state, transition, validate, view
 from draft_room.domain.tournament_patches import LCS_PATCHES
 from draft_room.grid.history import status
@@ -26,14 +26,29 @@ from draft_room.grid.scouting import SCOUT_FILE, load_scouting
 from draft_room.grid.team_directory import team_directory
 from draft_room.paths import GRID_DB, ROOT, RUNTIME
 from draft_room.web.chatgpt import AccountError, Accounts
+from draft_room.web.library import Library, LibraryError, SESSION_SECONDS
 
 STATIC = ROOT / "web"
 COOKIE = "draft_room_session"
+LIBRARY_COOKIE = "draft_room_account"
 ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javascript"),
+          "/favicon.png": ("favicon.png", "image/png"),
+          "/series.mjs": ("series.mjs", "text/javascript"),
           "/styles.css": ("styles.css", "text/css"),
           **{f"/draft/{name}.mjs": (f"draft/{name}.mjs", "text/javascript")
              for name in ("board", "coaching", "macro", "recommendations", "settings", "shared")},
           **{f"/roles/{role.lower()}.png": (f"roles/{role.lower()}.png", "image/png") for role in ROLES}}
+
+
+def champion_win_records(appearances):
+    records = {}
+    for champion, win in appearances:
+        if win not in (0, 1):
+            continue
+        record = records.setdefault(champion, [0, 0])
+        record[0] += win
+        record[1] += 1
+    return records
 
 
 class App:
@@ -51,6 +66,7 @@ class App:
                                         load_final_ranking(runtime / FINAL_FILE, grid_path))
         self.catalog = Catalog(runtime / "champions.json")
         self.accounts = Accounts(runtime / "openai-registration.json", origin)
+        self.library = Library(runtime / "series.sqlite3")
         self.knowledge = (ROOT / "COACHING.md").read_text(encoding="utf-8")
         if not offline:
             try:
@@ -71,12 +87,14 @@ class App:
             for key in ("team", "opponent"):
                 name = state["config"][key].casefold()
                 labels = self.responses.get("rosters", {}).get(name, [])
-                pools[key] = [{**(labels[i] if i < len(labels) else {}), "counts": counts}
+                profiles = self.responses.get("profiles", {}).get(name, [])
+                pools[key] = [{**(labels[i] if i < len(labels) else {}), "counts": counts,
+                               "records": champion_win_records(profiles[i]) if i < len(profiles) else {}}
                               for i, counts in enumerate(self.responses["pools"].get(name, []))]
         return {**view(state, self.catalog), "analysis": analysis, "playerPools": pools,
                 "report": report(state, analysis, self.catalog)}
 
-    def bootstrap(self, browser):
+    def bootstrap(self, browser, *, setup_only=False):
         initial = default_state()
         initial["config"]["rules"] = "lcs"
         source = status(self.grid_path)
@@ -84,7 +102,9 @@ class App:
             initial["config"]["source"] = "grid"
         return {"champions": self.catalog.rows, "patch": self.catalog.version, "tournamentPatches": LCS_PATCHES,
                 "grid": source, "teamDirectory": team_directory(source["teams"], self.grid_path),
-                "auth": self.accounts.status(browser), **self.full_state(initial)}
+                "auth": self.accounts.status(browser),
+                **({"state": initial, "compositionTraits": list(COMPOSITION_TRAITS)}
+                   if setup_only else self.full_state(initial))}
 
     def draft(self, payload, browser):
         state = validate(payload.get("state"), self.catalog)
@@ -109,6 +129,31 @@ class App:
                         result["notice"] = str(error) if isinstance(error, AccountError) else f"{provider} unavailable. Local analysis is shown."
         return result
 
+    def saved_series(self, path, data, owner, browser):
+        if path == "/api/series/create":
+            state = validate({"config": data["config"]}, self.catalog)
+            return {"seriesId": self.library.create(owner, state), "revision": 0}
+        key = data["id"]
+        saved, revision = self.library.load(owner, key)
+        state = validate(saved, self.catalog)
+        if path == "/api/series/open":
+            return {**view(state, self.catalog), "seriesId": key, "revision": revision}
+        if type(data.get("revision")) is not int or data["revision"] != revision:
+            raise LibraryError(409, "This series changed in another tab. Reopen it to see the latest draft.")
+        if path == "/api/series/analysis":
+            result = self.full_state(state)
+            return {name: result[name] for name in ("analysis", "playerPools", "report")}
+        op = data["operation"]
+        if op["type"] == "new-series" or op.get("resetMatchup"):
+            raise ValueError("Create a separate series from the series list.")
+        if op["type"] == "chat":
+            result = self.draft({"state": state, "operation": op}, browser)
+        else:
+            result = view(transition(state, op, self.catalog), self.catalog)
+        if result["state"] != saved:
+            revision = self.library.save(owner, key, revision, result["state"])
+        return {**result, "seriesId": key, "revision": revision}
+
     def model_answer(self, browser, text, state, analysis):
         catalog = self.catalog
         shortlist = [{"champion": catalog.name(row["id"]),
@@ -132,16 +177,16 @@ class Handler(BaseHTTPRequestHandler):
         # The OAuth callback contains a single-use code in its query string.
         pass
 
-    def _browser(self):
+    def _cookie(self, name):
         cookies = SimpleCookie()
         try:
             cookies.load(self.headers.get("Cookie", ""))
         except (ValueError, TypeError):
             pass
-        value = cookies[COOKIE].value if COOKIE in cookies else ""
+        value = cookies[name].value if name in cookies else ""
         return value if re.fullmatch(r"[A-Za-z0-9_-]{43}", value) else ""
 
-    def respond(self, status_code, payload, mime, browser="", target=""):
+    def respond(self, status_code, payload, mime, browser="", target="", account=None):
         self.send_response(status_code)
         self.send_header("Content-Type", mime)
         self.send_header("Content-Length", str(len(payload)))
@@ -155,13 +200,27 @@ class Handler(BaseHTTPRequestHandler):
                          "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
         if browser:
             self.send_header("Set-Cookie", f"{COOKIE}={browser}; HttpOnly; SameSite=Lax; Path=/")
+        if account is not None:
+            age = SESSION_SECONDS if account else 0
+            self.send_header("Set-Cookie", f"{LIBRARY_COOKIE}={account}; HttpOnly; SameSite=Lax; Path=/; Max-Age={age}")
         if target:
             self.send_header("Location", target)
-        self.end_headers()
-        self.wfile.write(payload)
+        try:
+            self.end_headers()
+            self.wfile.write(payload)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # A newer draft can cancel a background analysis request.
+            return
 
-    def json(self, code, payload, browser=""):
-        self.respond(code, json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8", browser)
+    def json(self, code, payload, browser="", account=None):
+        self.respond(code, json.dumps(payload, ensure_ascii=False).encode(), "application/json; charset=utf-8",
+                     browser, account=account)
+
+    def owner(self, token):
+        owner = self.server.app.library.user(token)
+        if owner is None:
+            raise LibraryError(401, "Sign in to access your series.")
+        return owner
 
     def handle_request(self):
         app = self.server.app
@@ -169,18 +228,25 @@ class Handler(BaseHTTPRequestHandler):
             self.json(403, {"error": "Use the printed loopback URL."})
             return
         target = urlsplit(self.path)
-        browser = self._browser()
+        browser = self._cookie(COOKIE)
+        account = self._cookie(LIBRARY_COOKIE)
         try:
             if self.command == "GET":
                 if target.path in ASSETS:
                     name, mime = ASSETS[target.path]
                     content_type = mime + "; charset=utf-8" if mime.startswith("text/") else mime
                     self.respond(200, (STATIC / name).read_bytes(), content_type)
+                elif target.path == "/series" or re.fullmatch(r"/series/[A-Za-z0-9_-]{22}", target.path):
+                    self.respond(200, (STATIC / "index.html").read_bytes(), "text/html; charset=utf-8")
                 elif target.path == "/favicon.ico":
                     self.respond(204, b"", "image/x-icon")
                 elif target.path == "/api/bootstrap":
                     browser = browser or token_urlsafe(32)
-                    self.json(200, app.bootstrap(browser), browser)
+                    self.json(200, app.bootstrap(browser, setup_only=target.query == "setup=1"), browser)
+                elif target.path == "/api/account":
+                    self.json(200, {"user": app.library.user(account)})
+                elif target.path == "/api/series":
+                    self.json(200, {"series": app.library.list(self.owner(account))})
                 elif target.path == "/auth/callback":
                     try:
                         new_browser = app.accounts.complete(browser, dict(parse_qsl(target.query)))
@@ -205,6 +271,15 @@ class Handler(BaseHTTPRequestHandler):
                 raise ValueError("Expected a JSON object.")
             if target.path == "/api/draft":
                 self.json(200, app.draft(data, browser))
+            elif target.path == "/api/account/login":
+                user, session = app.library.authenticate(data.get("username"), data.get("password"))
+                app.library.sign_out(account)
+                self.json(200, {"user": user}, account=session)
+            elif target.path == "/api/account/logout":
+                app.library.sign_out(account)
+                self.json(200, {"user": None}, account="")
+            elif target.path in ("/api/series/create", "/api/series/open", "/api/series/action", "/api/series/analysis"):
+                self.json(200, app.saved_series(target.path, data, self.owner(account), browser))
             elif target.path == "/auth/start":
                 browser = browser or token_urlsafe(32)
                 self.json(200, {"url": app.accounts.start(browser)}, browser)
@@ -217,6 +292,8 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(200, {"auth": app.accounts.status(browser)})
             else:
                 self.json(404, {"error": "Page not found."})
+        except LibraryError as error:
+            self.json(error.status, {"error": str(error)})
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             message = str(error) if type(error) in (ValueError, AccountError) else "Invalid draft input."
             self.json(400, {"error": message})

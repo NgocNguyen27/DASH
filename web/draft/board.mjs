@@ -1,4 +1,10 @@
 import {$, champName, escapeHtml, normalize, portrait, roleIcon, teamLogo, titleCase, ui} from "./shared.mjs";
+import {teamComposition, teamPlayerPool} from "./coaching.mjs";
+
+function flyoutState(panel, selector) {
+  const flyout = panel.querySelector(selector);
+  return {open: Boolean(flyout?.open), pinned: Boolean(flyout?.hasAttribute("data-pinned"))};
+}
 
 function boardSides() {
   const {state, finished} = ui.result;
@@ -39,7 +45,7 @@ function renderSlots(side, kind) {
       const current = latest.length === index && ui.result.next;
       const label = move ? champName(move.id) : (titleCase(kind) + " " + (i + 1));
       const face = move?.id ? portrait(move.id) : '<span aria-hidden="true">' + (move ? "–" : i + 1) + "</span>";
-      const lane = kind === "pick" && ui.result.analysis.lanes?.[side]?.[move?.id];
+      const lane = kind === "pick" && ui.result.analysis?.lanes?.[side]?.[move?.id];
       const laneText = lane?.role
         ? [lane.role + (lane.locked ? " · Locked" : ""), ...lane.flex.map(role => "Flex " + role)].join(" / ")
         : "Lane unresolved";
@@ -49,8 +55,8 @@ function renderSlots(side, kind) {
           + (lane.flex.length ? '<small>' + lane.flex.map(role => roleIcon(role, "Flex " + role)).join("") + '</small>' : "")
         : "Lane ?";
       const caption = move?.id && kind === "pick" ? '<span class="pick-caption"><span class="name">'
-        + escapeHtml(label) + '</span><span class="lane-tag" title="' + escapeHtml(lane?.detail || laneText)
-        + '">' + laneBadge + '</span></span>' : "";
+        + escapeHtml(label) + '</span>' + (ui.result.analysis ? '<span class="lane-tag" title="'
+          + escapeHtml(lane?.detail || laneText) + '">' + laneBadge + '</span>' : "") + '</span>' : "";
       return '<div class="slot' + (move?.id ? " filled" : "") + (current ? " current" : "")
         + '" data-turn="' + index + '"' + (current ? ' aria-current="step"' : '')
         + ' title="' + escapeHtml(lane ? label + " · " + laneText + " · " + lane.detail : label)
@@ -63,9 +69,11 @@ export function renderBoard() {
   const config = state.config;
   const game = state.games.length + (finished ? 0 : 1);
   const sides = boardSides();
-  $("#matchup").textContent = config.team + " vs " + config.opponent + " · Best of " + config.format
+  const matchup = config.team + " vs " + config.opponent + " · Best of " + config.format
     + (config.fearless ? " · Full Fearless" : " · Tournament Draft")
     + (config.patch ? " · Tournament patch " + config.patch : "");
+  $("#matchup").textContent = matchup;
+  $("#matchup").title = matchup;
   $("#turnPill").textContent = "GAME " + game;
   const turnTitle = choiceTurn ? "Right of Choice" : next ? teamName(next.side) + " to " + next.kind
     : finished ? "Series complete" : "Draft complete";
@@ -97,27 +105,31 @@ export function renderBoard() {
     const panel = $(selector);
     panel.dataset.side = choiceTurn ? "" : side;
     panel.classList.toggle("is-next", next?.side === side);
-    const plans = !choiceTurn && ui.result.analysis.compPlans?.[side] || [];
-    const lowSupport = choiceTurn ? [] : Object.entries(ui.result.analysis.lanes?.[side] || {})
+    const plans = !choiceTurn && ui.result.analysis?.compPlans?.[side] || [];
+    const lowSupport = choiceTurn ? [] : Object.entries(ui.result.analysis?.lanes?.[side] || {})
       .filter(([, lane]) => lane.lowSupport)
       .map(([cid, lane]) => '<span title="' + escapeHtml(lane.lowSupport) + '">' + escapeHtml(lane.role + " · " + champName(cid)) + '</span>');
     const sideLabel = choiceTurn ? "Side pending" : titleCase(side) + " side" + (sides.first === side ? " · First pick" : "");
     const name = teamName(side);
+    const key = selector === "#ourTeam" ? "team" : "opponent";
+    const moves = finished ? state.games.at(-1).actions : state.actions;
+    const picks = moves.filter(move => move.side === side && move.kind === "pick").map(move => move.id);
     panel.innerHTML = '<div class="team-label"><div class="team-identity">' + teamLogo(name)
       + '<div class="team-name"><span class="side-label">' + sideLabel + '</span><h2 title="'
-      + escapeHtml(name) + '">' + escapeHtml(name) + '</h2></div></div><span>'
-      + label + ' · ' + count + (count === 1 ? ' win' : ' wins') + '</span></div>'
+      + escapeHtml(name) + '">' + escapeHtml(name) + '</h2></div></div><div class="team-meta"><span>'
+      + label + ' · ' + count + (count === 1 ? ' win' : ' wins') + '</span>'
+      + teamPlayerPool(key, name, flyoutState(panel, ".team-pool")) + '</div></div>'
       + '<div class="picks" aria-label="Picks">' + renderSlots(side, "pick") + '</div>'
       + '<div class="ban-row"><span>BANS</span><div class="bans">' + renderSlots(side, "ban") + '</div></div>'
       + (plans.length ? '<p class="sample comp-plans">' + escapeHtml(plans.join(" · ")) + '</p>' : "")
-      + (lowSupport.length ? '<p class="sample comp-plans">Low jungle attention · ' + lowSupport.join(", ") + '</p>' : "");
+      + (lowSupport.length ? '<p class="sample comp-plans">Low jungle attention · ' + lowSupport.join(", ") + '</p>' : "")
+      + teamComposition(key, picks, flyoutState(panel, ".team-composition"));
   }
 
   const fearless = Object.entries(blocked).filter(([,reason]) => reason.startsWith("Fearless"));
   $("#fearlessTray").hidden = !fearless.length;
   $("#fearlessTray").innerHTML = "<strong>Fearless locks · " + fearless.length + "</strong>" + fearless
     .map(([cid,reason]) => '<span title="' + escapeHtml(reason) + '">' + escapeHtml(champName(cid)) + "</span>").join("");
-  $("#dataBadge").textContent = config.source === "grid" ? "GRID · " + ui.grid.games + " games" : "Synthetic demo data";
   $("#poolHint").textContent = next
     ? "Select a champion to " + next.kind + " for " + teamName(next.side) + "."
     : choiceTurn ? "Complete Right of Choice to start the draft." : "Champion selection is closed for this draft.";
@@ -143,28 +155,55 @@ export function renderPool() {
     + (ui.patch ? " · Data Dragon " + ui.patch : "");
 }
 
-export function renderDraftScore() {
-  const {analysis: {draftScore: score}, state, choiceTurn} = ui.result;
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function popText(selector, value) {
+  const field = $(selector);
+  if (field.textContent === value) return;
+  field.textContent = value;
+  if (!value || reducedMotion.matches) return;
+  field.getAnimations().forEach(animation => animation.cancel());
+  field.animate([
+    {opacity: .35, transform: "translateY(3px) scale(.92)"},
+    {opacity: 1, transform: "translateY(0) scale(1.08)", offset: .6},
+    {opacity: 1, transform: "none"},
+  ], {duration: 320, easing: "ease-out"});
+}
+
+export function renderDraftScore(error = "") {
+  const {analysis, state, choiceTurn} = ui.result;
+  const score = analysis?.draftScore;
   const panel = $("#draftScore");
-  panel.hidden = !score || Boolean(choiceTurn);
+  const data = $("#draftScoreData");
+  panel.dataset.source = state.config.source;
+  const pending = ui.busy || !analysis;
+  $("#draftScoreSkeleton").hidden = !pending || !data.hidden || Boolean(error);
+  $("#draftScoreStatus").hidden = !error;
+  $("#draftScoreStatusText").textContent = error;
+  data.setAttribute("aria-busy", String(pending && !error));
+  panel.hidden = !pending && (!score || Boolean(choiceTurn));
+  if (pending) return;
+  data.hidden = panel.hidden;
   if (panel.hidden) return;
   const {team, opponent} = state.config;
   panel.dataset.side = boardSides().ours;
   const phase = score.projected ? "Projected" : "Final draft";
-  $("#draftScorePhase").textContent = phase + (score.outlook ? " · GRID model" : " · 100 points");
-  $("#draftScoreLabels").innerHTML = '<div class="score-team"><span>' + escapeHtml(team) + '</span><strong>'
-    + score.ours.toFixed(1) + '</strong></div><div class="score-team"><strong>'
-    + score.opponent.toFixed(1) + '</strong><span>' + escapeHtml(opponent) + '</span></div>';
+  popText("#draftScorePhase", phase + (score.outlook ? " · GRID model" : " · 100 points"));
+  popText("#draftScoreTeam", team);
+  popText("#draftScoreOpponent", opponent);
+  popText("#draftScoreOurs", score.ours.toFixed(1));
+  popText("#draftScoreTheirs", score.opponent.toFixed(1));
   $("#draftScoreBar").setAttribute("aria-label", team + " " + score.ours + ", " + opponent + " " + score.opponent);
   $("#draftScoreFill").style.width = score.ours + "%";
   const favored = score.ours === score.opponent ? "Even draft" : (score.ours > score.opponent ? team : opponent) + " favored";
   const stage = score.projected
     ? (score.fullProjection ? "Uses projected picks and bans for both teams." : "Projection stopped when the legal pool ran out.")
     : "Based on the completed draft.";
-  $("#draftScoreNote").innerHTML = "<strong>" + escapeHtml(favored) + "</strong> · " + stage;
-  $("#draftScoreDrivers").textContent = score.drivers.map(driver =>
+  popText("#draftScoreFavored", favored);
+  popText("#draftScoreStage", " · " + stage);
+  popText("#draftScoreDrivers", score.drivers.map(driver =>
     driver.label + " favors " + (driver.points > 0 ? team : opponent) + " by " + Math.abs(driver.points).toFixed(1)
-  ).join(" · ");
+  ).join(" · "));
   renderMatchOutlook(score, team, opponent);
 }
 
@@ -177,7 +216,7 @@ function renderMatchOutlook(score, team, opponent) {
     const oursText = ours.toFixed(1) + "%";
     const theirsText = (100 - ours).toFixed(1) + "%";
     const row = $(selector);
-    row.textContent = oursText + " / " + theirsText;
+    popText(selector, oursText + " / " + theirsText);
     row.setAttribute("aria-label", team + " " + oursText + ", " + opponent + " " + theirsText);
   };
   showSplit("#strengthOutlook", outlook.strength);
@@ -185,5 +224,5 @@ function renderMatchOutlook(score, team, opponent) {
   if (score.fullProjection) showSplit("#draftOutlook", outlook.adjusted);
   const rosterNote = outlook.rostersKnown ? "Latest recorded GRID lineups" : "Roster strength unavailable for this matchup";
   const evidence = outlook.draftValidated ? "" : " · Draft benefit uncertain in backtest";
-  $("#matchOutlookNote").textContent = rosterNote + " · Through " + outlook.dataThrough + evidence;
+  popText("#matchOutlookNote", rosterNote + " · Through " + outlook.dataThrough + evidence);
 }

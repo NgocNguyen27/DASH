@@ -1,4 +1,4 @@
-import {$, champName, normalize, showNotice, teamLogo, ui} from "./shared.mjs";
+import {$, champName, normalize, teamLogo, ui} from "./shared.mjs";
 
 const teamFields = [["team", "Team"], ["opponent", "Opponent"]];
 const customTeam = ":custom";
@@ -61,7 +61,7 @@ function populateTeamChoices(form, currentNames) {
 }
 
 function updateDraftSettings(form) {
-  const {actions, games} = ui.result.state;
+  const {actions, games} = form.dataset.creating === "true" ? ui.initial.state : ui.result.state;
   const active = actions.length > 0;
   const lcsChoices = games.length > 0 && form.elements.rules.value === "lcs";
   form.elements.side.disabled = active || lcsChoices;
@@ -73,10 +73,12 @@ function updateDraftSettings(form) {
     : "Choose the event’s patch to apply LCS champion restrictions. Add event-specific disables below.";
 }
 
-function openSettings() {
-  if (!ui.result || ui.busy) return;
-  const config = ui.result.state.config;
+export function openSettings(config, creating = false) {
+  if (!config || ui.busy) return;
   const form = $("#settingsForm");
+  form.dataset.creating = String(creating);
+  $("#settingsTitle").textContent = creating ? "New series settings" : "Match settings";
+  $("#saveSettings").textContent = creating ? "Start series" : "Save settings";
   for (const field of ["team","opponent","side","first","format","source","rules","patch"]) form.elements[field].value = config[field];
   for (const field of ["comfort","disabled"]) form.elements[field].value = config[field].map(champName).join(", ");
   form.elements.plannedPick.value = config.plannedPick ? champName(config.plannedPick) : "";
@@ -96,16 +98,9 @@ function readChampionList(raw) {
   });
 }
 
-export function bindSettings(operation) {
+export function bindSettings(operation, createSeries) {
   const settings = $("#settingsForm");
-  $("#settingsButton").addEventListener("click", openSettings);
-  $("#resetSeries").addEventListener("click", ()=>{
-    if (!window.confirm("Clear this series and its Fearless history?")) return;
-    operation({type:"new-series"}, () => {
-      $("#settingsDialog").close();
-      showNotice("New series started.", "info");
-    }, $("#settingsError"));
-  });
+  $("#settingsButton").addEventListener("click", () => openSettings(ui.result?.state.config));
   settings.elements.source.addEventListener("change", () => {
     const names = Object.fromEntries(teamFields.map(([name, suffix]) =>
       [name, selectedTeam(settings, name, suffix) || settings.elements[name].value]));
@@ -141,12 +136,8 @@ export function bindSettings(operation) {
       const planned = readChampionList(config.plannedPick);
       if (planned.length > 1) throw new Error("Choose one planned pick to protect.");
       config.plannedPick = planned[0] || "";
-      const draft = ui.result.state;
-      const matchupChanged = ["team", "opponent"].some(name =>
-        config[name].trim().toLowerCase() !== draft.config[name].toLowerCase());
-      const resetMatchup = matchupChanged && Boolean(draft.actions.length || draft.games.length);
-      if (resetMatchup && !window.confirm("Start a new series with these teams? This clears the current draft and series results.")) return;
-      operation({type:"settings", config, resetMatchup}, () => $("#settingsDialog").close(), $("#settingsError"));
+      if (form.dataset.creating === "true") createSeries(config);
+      else operation({type:"settings", config}, () => $("#settingsDialog").close(), $("#settingsError"));
     } catch (error) { $("#settingsError").textContent = error.message; }
   });
 }

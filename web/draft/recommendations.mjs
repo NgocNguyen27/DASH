@@ -1,14 +1,63 @@
 import {rankingMode} from "./settings.mjs";
 import {$, canApply, champName, escapeHtml, portrait, roleIcon, signedPoints, ui} from "./shared.mjs";
 
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+
+function center(rect) {
+  return {x: rect.left + rect.width / 2, y: rect.top + rect.height / 2};
+}
+
+function collapsed(rect, target) {
+  const point = center(rect);
+  return {opacity: 0, transform: `translate(${target.x - point.x}px, ${target.y - point.y}px) scale(.09)`};
+}
+
+function showLoading(host, message, error) {
+  const state = error ? "error" : "loading";
+  if (host.dataset.analysisState === state) return;
+  const origin = host.getBoundingClientRect();
+  const outgoing = reducedMotion.matches ? [] : [...host.querySelectorAll(":scope > .rec")].map(card =>
+    ({card: card.cloneNode(true), rect: card.getBoundingClientRect()}));
+  host.dataset.analysisState = state;
+  host.innerHTML = error ? '<p class="sample">Analysis unavailable.</p>'
+    : '<div class="recommendation-loading" role="status"><span class="analysis-spinner" aria-hidden="true"></span>'
+      + '<p class="sample">' + escapeHtml(message) + '</p></div>';
+  if (!outgoing.length) return;
+
+  const target = center((host.querySelector(".analysis-spinner") || host).getBoundingClientRect());
+  const layer = document.createElement("div");
+  layer.className = "recommendation-exit";
+  layer.inert = true;
+  layer.setAttribute("aria-hidden", "true");
+  const effects = outgoing.map(({card, rect}, index) => {
+    Object.assign(card.style, {left: (rect.left - origin.left) + "px", top: (rect.top - origin.top) + "px",
+      width: rect.width + "px"});
+    layer.append(card);
+    return card.animate([{opacity: 1, transform: "none"}, collapsed(rect, target)],
+      {duration: 190, delay: Math.min(index, 3) * 22, easing: "ease-in", fill: "forwards"}).finished;
+  });
+  host.append(layer);
+  Promise.allSettled(effects).then(() => layer.remove());
+}
+
+export function renderRecommendationLoading(error) {
+  showLoading($("#recommendations"), "Preparing recommendations…", error);
+  showLoading($("#opponentRecommendations"), "Scouting the opponent…", error);
+}
+
 function renderCardReasons(rows) {
   return rows.map(row => '<span class="rec-reason"><strong>' + escapeHtml(row.label) + '</strong> '
     + escapeHtml(row.text) + (row.context ? ' <span class="rec-context">(context)</span>' : '') + '</span>').join("");
 }
 
 function renderOptions(target, action, rows, opponent = false) {
+  const host = $(target);
+  const spinner = host.querySelector(".analysis-spinner");
+  const from = spinner && !reducedMotion.matches ? center(spinner.getBoundingClientRect()) : null;
+  const outgoing = host.querySelector(".recommendation-exit");
+  host.dataset.analysisState = "ready";
   if (ui.result.choiceTurn) {
-    $(target).innerHTML = '<p class="sample">Waiting for Right of Choice.</p>';
+    host.innerHTML = '<p class="sample">Waiting for Right of Choice.</p>';
     return;
   }
   const label = action ? "Next " + action.kind : (opponent ? "Opponent draft complete" : "Our draft complete");
@@ -34,9 +83,17 @@ function renderOptions(target, action, rows, opponent = false) {
   const hint = canApply(action) ? "Click to record" : "Draft Edge swing";
   const stage = rows[0]?.pickStage;
   const title = label + (stage ? " · " + stage : "");
-  $(target).innerHTML = '<div class="rec-title">' + title
+  host.innerHTML = '<div class="rec-title">' + title
     + (cards.length ? '<span class="rec-basis">' + hint + '</span>' : '') + '</div>'
     + (cards.join("") || fallback);
+  if (outgoing) host.append(outgoing);
+  if (from) {
+    [...host.querySelectorAll(":scope > .rec")].forEach((card, index) => {
+      card.animate([collapsed(card.getBoundingClientRect(), from), {opacity: 1, transform: "none"}],
+        {duration: 270, delay: (outgoing ? 100 : 0) + Math.min(index, 4) * 38,
+          easing: "cubic-bezier(.2,.75,.35,1)", fill: "backwards"});
+    });
+  }
 }
 
 export function renderRecommendations() {
@@ -56,12 +113,6 @@ export function renderRecommendations() {
   const forecast = nextOpponent && next && next.side !== nextOpponent.side ? "Assumes our projected moves first." : "";
   $("#opponentContext").textContent = nextOpponent ? [forecast, "Ranked by strategic value."].filter(Boolean).join(" ") : "";
 
-  $("#compositionChecklist").innerHTML = analysis.composition.map(row => '<li class="'
-    + (row.covered ? "covered" : "missing") + '"><span class="checkmark" aria-hidden="true">'
-    + (row.covered ? "✓" : "○") + '</span><span>' + escapeHtml(row.label) + '</span><span class="check-status">'
-    + (row.covered ? "Covered" : "Missing") + '</span></li>').join("");
-  $("#openRoles").textContent = analysis.openRoles.length
-    ? "Open roles · " + analysis.openRoles.join(", ") : "All five roles covered.";
 }
 
 function decisionEvidence(row, add) {

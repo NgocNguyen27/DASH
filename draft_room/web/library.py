@@ -1,0 +1,161 @@
+"""Local Draft Room accounts and their saved series."""
+from contextlib import closing
+from datetime import datetime, timezone
+from hashlib import scrypt, sha256
+import json
+import re
+from secrets import compare_digest, token_bytes, token_urlsafe
+import sqlite3
+from time import time
+
+from draft_room.domain.state import choice_turn, finished, next_move, wins
+
+
+SESSION_SECONDS = 14 * 24 * 60 * 60
+
+
+class LibraryError(ValueError):
+    def __init__(self, status, message):
+        super().__init__(message)
+        self.status = status
+
+
+def timestamp():
+    return datetime.now(timezone.utc).isoformat(timespec="seconds")
+
+
+def password_hash(password, salt):
+    return scrypt(password.encode("utf-8"), salt=salt, n=2**15, r=8, p=1, maxmem=64 * 1024**2)
+
+
+def session_hash(token):
+    return sha256(token.encode("ascii")).digest()
+
+
+def series_summary(record):
+    state = json.loads(record["state"])
+    config = state["config"]
+    game = len(state["games"]) + 1
+    turn = next_move(state)
+    if finished(state):
+        phase = "Series complete"
+    elif choice_turn(state):
+        phase = f"Game {game} · Right of Choice"
+    elif turn:
+        phase = f"Game {game} · " + ("First bans", "First picks", "Second bans", "Final picks")[turn["phase"] - 1]
+    else:
+        phase = f"Game {game} · Awaiting result"
+    return {"id": record["id"], "created": record["created"], "updated": record["updated"],
+            "team": config["team"], "opponent": config["opponent"], "format": config["format"],
+            "phase": phase, "wins": wins(state)}
+
+
+class Library:
+    def __init__(self, path):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
+        with closing(self.connect()) as conn:
+            conn.executescript("""
+                CREATE TABLE IF NOT EXISTS users (
+                    username TEXT PRIMARY KEY COLLATE NOCASE,
+                    salt BLOB NOT NULL,
+                    password BLOB NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS sessions (
+                    token BLOB PRIMARY KEY,
+                    username TEXT NOT NULL REFERENCES users(username),
+                    expires INTEGER NOT NULL
+                );
+                CREATE TABLE IF NOT EXISTS series (
+                    id TEXT PRIMARY KEY,
+                    username TEXT NOT NULL REFERENCES users(username),
+                    created TEXT NOT NULL,
+                    updated TEXT NOT NULL,
+                    revision INTEGER NOT NULL DEFAULT 0,
+                    state TEXT NOT NULL
+                );
+                CREATE INDEX IF NOT EXISTS series_by_user ON series(username, updated DESC);
+            """)
+
+    def connect(self):
+        conn = sqlite3.connect(self.path)
+        conn.row_factory = sqlite3.Row
+        conn.execute("PRAGMA foreign_keys = ON")
+        return conn
+
+    def set_password(self, name, password):
+        """Provision or reset a local account from the server machine."""
+        name = name.strip() if isinstance(name, str) else ""
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", name):
+            raise LibraryError(400, "Use a username with 3–32 letters, numbers, dots, underscores, or hyphens.")
+        if not isinstance(password, str) or not 8 <= len(password) <= 128:
+            raise LibraryError(400, "Use a password with 8–128 characters.")
+        salt = token_bytes(16)
+        digest = password_hash(password, salt)
+        with closing(self.connect()) as conn, conn:
+            conn.execute("""
+                INSERT INTO users (username, salt, password) VALUES (?, ?, ?)
+                ON CONFLICT(username) DO UPDATE SET salt = excluded.salt, password = excluded.password
+            """, (name, salt, digest))
+            conn.execute("DELETE FROM sessions WHERE username = ?", (name,))
+
+    def authenticate(self, name, password):
+        name = name.strip() if isinstance(name, str) else ""
+        if not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", name) or not isinstance(password, str) or not 8 <= len(password) <= 128:
+            raise LibraryError(401, "Username or password is incorrect.")
+        token = token_urlsafe(32)
+        with closing(self.connect()) as conn, conn:
+            user = conn.execute("SELECT * FROM users WHERE username = ?", (name,)).fetchone()
+            candidate = password_hash(password, user["salt"] if user else bytes(16))
+            if user is None or not compare_digest(candidate, user["password"]):
+                raise LibraryError(401, "Username or password is incorrect.")
+            name = user["username"]
+            now = int(time())
+            conn.execute("DELETE FROM sessions WHERE expires <= ?", (now,))
+            conn.execute("INSERT INTO sessions VALUES (?, ?, ?)", (session_hash(token), name, now + SESSION_SECONDS))
+        return name, token
+
+    def user(self, token):
+        if not token:
+            return None
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT username FROM sessions WHERE token = ? AND expires > ?",
+                               (session_hash(token), int(time()))).fetchone()
+        return row["username"] if row else None
+
+    def sign_out(self, token):
+        if token:
+            with closing(self.connect()) as conn, conn:
+                conn.execute("DELETE FROM sessions WHERE token = ?", (session_hash(token),))
+
+    def list(self, owner):
+        with closing(self.connect()) as conn:
+            rows = conn.execute("SELECT * FROM series WHERE username = ? ORDER BY updated DESC, rowid DESC",
+                                (owner,)).fetchall()
+        return [series_summary(row) for row in rows]
+
+    def create(self, owner, state):
+        key = token_urlsafe(16)
+        now = timestamp()
+        with closing(self.connect()) as conn, conn:
+            conn.execute("INSERT INTO series(id, username, created, updated, state) VALUES (?, ?, ?, ?, ?)",
+                         (key, owner, now, now, json.dumps(state)))
+        return key
+
+    def load(self, owner, key):
+        with closing(self.connect()) as conn:
+            row = conn.execute("SELECT state, revision FROM series WHERE id = ? AND username = ?",
+                               (key, owner)).fetchone()
+        if row is None:
+            raise LibraryError(404, "Series not found.")
+        return json.loads(row["state"]), row["revision"]
+
+    def save(self, owner, key, revision, state):
+        with closing(self.connect()) as conn, conn:
+            cursor = conn.execute("""
+                UPDATE series SET state = ?, updated = ?, revision = revision + 1
+                WHERE id = ? AND username = ? AND revision = ?
+            """, (json.dumps(state), timestamp(), key, owner, revision))
+            if not cursor.rowcount:
+                raise LibraryError(409, "This series changed in another tab. Reopen it to see the latest draft.")
+        return revision + 1

@@ -1,9 +1,6 @@
 export const $ = (query) => document.querySelector(query);
-export const storageKey = "draft-room-state-v2";
-export const previousDraftKey = "draft-room-state-v1";
-export const gridReadyKey = "draft-room-grid-ready";
 export const ui = {
-  result: null, champions: [], catalog: new Map(), grid: {games: 0, teams: []}, teams: new Map(),
+  initial: null, result: null, champions: [], catalog: new Map(), grid: {games: 0, teams: []}, teams: new Map(),
   role: "All", busy: false,
 };
 

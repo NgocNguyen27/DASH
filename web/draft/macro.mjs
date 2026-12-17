@@ -164,7 +164,7 @@ function renderDialog(macro) {
 }
 
 export function renderMacro() {
-  const macro = ui.result.analysis.macroStrategy;
+  const macro = ui.result.analysis?.macroStrategy;
   const panel = $("#gamePlan");
   const {key, picks} = draftKey();
   const ready = Boolean(macro);
@@ -175,6 +175,7 @@ export function renderMacro() {
   $("#gamePlanProgress span").style.width = (picks * 10) + "%";
   $("#gamePlanStatus").innerHTML = ready
     ? "<strong>Game plan is ready.</strong> " + escapeHtml(headline(macro))
+    : !ui.result.analysis && picks === 10 ? "Preparing the game plan…"
     : "Lock the draft to see the game plan · " + picks + "/10 picks locked";
   if (!ready && $("#gamePlanDialog").open) $("#gamePlanDialog").close();
   if (ready && $("#gamePlanDialog").open) renderDialog(macro);
@@ -182,7 +183,7 @@ export function renderMacro() {
 
 export function bindGamePlan() {
   $("#gamePlanButton").addEventListener("click", () => {
-    const macro = ui.result?.analysis.macroStrategy;
+    const macro = ui.result?.analysis?.macroStrategy;
     if (!macro) return;
     plan.seen = draftKey().key;
     renderDialog(macro);
@@ -191,7 +192,7 @@ export function bindGamePlan() {
   });
   $("#gamePlanTabs").addEventListener("click", event => {
     const button = event.target.closest("[data-plan-tab]");
-    const macro = ui.result?.analysis.macroStrategy;
+    const macro = ui.result?.analysis?.macroStrategy;
     if (!button || !macro) return;
     plan.tab = button.dataset.planTab;
     renderDialog(macro);
@@ -199,7 +200,7 @@ export function bindGamePlan() {
   });
   $("#gamePlanTabs").addEventListener("keydown", event => {
     const step = {ArrowRight: 1, ArrowLeft: -1}[event.key];
-    const macro = ui.result?.analysis.macroStrategy;
+    const macro = ui.result?.analysis?.macroStrategy;
     if (!step || !macro) return;
     const index = TABS.findIndex(([id]) => id === plan.tab);
     plan.tab = TABS[(index + step + TABS.length) % TABS.length][0];

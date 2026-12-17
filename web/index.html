@@ -6,25 +6,81 @@
   <meta name="theme-color" content="#090e1c">
   <meta name="description" content="Rehearse League of Legends tournament drafts with a local scouting assistant.">
   <title>Draft Room</title>
+  <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
-  <header class="appbar">
-    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i></span><span>Draft Room</span></div>
+  <header id="appHeader" class="appbar" hidden>
+    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i></span><span id="headerTitle">Draft Room</span></div>
+    <nav id="draftBreadcrumb" class="draft-breadcrumb" aria-label="Draft navigation" hidden>
+      <a href="/series">My series</a>
+      <span class="breadcrumb-separator" aria-hidden="true">›</span>
+      <span id="matchup" aria-current="page"></span>
+    </nav>
     <div class="app-actions">
-      <span id="dataBadge" class="data-badge">Loading data</span>
+      <button type="button" id="seriesMenuButton" class="button subtle" aria-expanded="false" aria-controls="seriesSidebar">Games</button>
+      <span id="accountIdentity" hidden><span class="account-avatar" aria-hidden="true"></span><span id="accountName"></span></span>
+      <button type="button" id="signOutButton" class="button ghost" hidden>Sign out</button>
     </div>
   </header>
-  <main class="shell">
-    <div class="workspace-head">
-      <div>
-        <div class="eyebrow">LEAGUE OF LEGENDS <span></span> PRE-MATCH REHEARSAL</div>
-        <h1>Draft workspace</h1>
-        <p id="matchup">Loading draft…</p>
+  <section id="accountScreen" class="shell account-screen" hidden aria-labelledby="accountTitle">
+    <div class="account-main">
+      <div class="account-intro">
+        <img class="account-icon" src="/favicon.png" width="72" height="72" alt="">
+        <h1 id="accountTitle">Draft Room</h1>
+        <p class="account-tagline">Rehearse tournament drafts with GRID scouting and turn your picks into a game plan.</p>
+        <div class="account-draft-track" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
       </div>
-      <button type="button" id="settingsButton" class="button subtle">Match settings</button>
+      <form id="accountForm" class="card account-card" aria-labelledby="signInTitle">
+        <h2 id="signInTitle">Sign in</h2>
+        <label>Username<input name="username" autocomplete="username" required minlength="3" maxlength="32"></label>
+        <label>Password<input name="password" type="password" autocomplete="current-password" required maxlength="128"></label>
+        <p id="accountError" role="alert" class="sample"></p>
+        <div class="account-buttons">
+          <button class="button accent" type="submit" id="signInButton">Sign in</button>
+        </div>
+      </form>
     </div>
+    <footer class="account-footer">
+      <p><strong>Hackathon demo</strong> · League of Legends draft rehearsal</p>
+      <p>Scouting uses imported GRID match data. Account details and saved drafts are stored on this device.</p>
+      <p>Champion artwork via Riot Games Data Dragon. This independent demo has no affiliation with or endorsement from Riot Games.</p>
+    </footer>
+  </section>
+  <section id="seriesScreen" class="shell series-screen" hidden aria-labelledby="seriesTitle">
+    <div class="series-heading">
+      <h1 id="seriesTitle">My series</h1>
+      <div class="account-buttons">
+        <button type="button" class="button accent" id="createSeries">New series</button>
+      </div>
+    </div>
+    <p id="seriesError" role="alert" class="sample"></p>
+    <div id="seriesLoading" class="series-loading" hidden>
+      <p role="status">Loading series…</p>
+      <div class="series-placeholder card" aria-hidden="true"></div>
+      <div class="series-placeholder card" aria-hidden="true"></div>
+      <div class="series-placeholder card" aria-hidden="true"></div>
+    </div>
+    <div id="seriesList"></div>
+  </section>
+  <div id="startupError" class="shell" role="alert" hidden></div>
+  <main id="draftScreen" class="series-workspace" hidden>
+    <button type="button" id="seriesMenuBackdrop" aria-label="Close games panel" tabindex="-1" hidden></button>
+    <aside id="seriesSidebar" class="series-sidebar" aria-label="Series">
+      <section class="card sidebar-games">
+        <h2 id="seriesGamesTitle" tabindex="-1">Games</h2>
+        <nav id="seriesGames" aria-label="Games in series"></nav>
+      </section>
+      <div class="sidebar-dock">
+        <nav id="draftTools" class="sidebar-tools" aria-label="Draft tools">
+          <button type="button" class="button dock-button" data-tool="0" aria-label="Branches"><span class="dock-icon branch-icon" aria-hidden="true"></span><span class="dock-label">Branches</span></button>
+          <button type="button" class="button dock-button" data-tool="1" aria-label="Compare"><span class="dock-icon compare-icon" aria-hidden="true">⇄</span><span class="dock-label">Compare</span></button>
+        </nav>
+        <button type="button" id="settingsButton" class="button dock-button" aria-label="Match settings"><span class="dock-icon settings-icon" aria-hidden="true">⚙</span><span class="dock-label">Match settings</span></button>
+      </div>
+    </aside>
+    <div class="series-board">
     <div id="notice" class="notice" role="status" hidden></div>
     <section class="card flow" aria-label="Draft progress">
       <div class="flow-top">
@@ -48,11 +104,6 @@
           <h2 id="assistantTitle">Draft assistant</h2>
           <div id="recommendations" class="recommendations" aria-label="Our next action"></div>
           <p id="recommendationContext" class="sample forecast-context"></p>
-          <section class="composition" aria-labelledby="compositionTitle">
-            <h3 id="compositionTitle">Composition checklist</h3>
-            <ul id="compositionChecklist" class="composition-checklist"></ul>
-            <p id="openRoles" class="sample"></p>
-          </section>
         </section>
       </div>
       <section class="board" aria-label="Draft board">
@@ -67,15 +118,29 @@
           </div>
           <div id="gamePlanProgress" class="game-plan-progress" role="progressbar" aria-label="Picks locked" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0"><span></span></div>
         </section>
-        <section class="card coach" id="coachOverview" aria-label="Live draft tools"></section>
-        <section id="draftScore" class="card draft-score" aria-labelledby="draftScoreTitle" hidden>
+        <section id="draftScore" class="card draft-score" aria-labelledby="draftScoreTitle">
           <div class="score-head">
             <h2 id="draftScoreTitle">Draft edge</h2>
             <span id="draftScorePhase" class="score-phase"></span>
           </div>
-          <div id="draftScoreLabels" class="score-labels" aria-live="polite"></div>
+          <div id="draftScoreStatus" class="score-status" hidden>
+            <span id="draftScoreStatusText" class="sample" role="status"></span>
+            <button type="button" id="retryAnalysis" class="button subtle">Retry analysis</button>
+          </div>
+          <div class="draft-score-frame">
+          <div id="draftScoreSkeleton" class="score-skeleton" aria-label="Calculating draft edge" role="status">
+            <div class="score-skeleton-labels" aria-hidden="true"><i></i><i></i></div>
+            <i class="score-skeleton-bar" aria-hidden="true"></i>
+            <i class="score-skeleton-note" aria-hidden="true"></i><i class="score-skeleton-drivers" aria-hidden="true"></i>
+            <div class="score-skeleton-outlook" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          </div>
+          <div id="draftScoreData" hidden>
+          <div id="draftScoreLabels" class="score-labels" aria-live="polite">
+            <div class="score-team"><span id="draftScoreTeam"></span><strong id="draftScoreOurs"></strong></div>
+            <div class="score-team"><strong id="draftScoreTheirs"></strong><span id="draftScoreOpponent"></span></div>
+          </div>
           <div id="draftScoreBar" class="score-bar" role="img"><span id="draftScoreFill"></span></div>
-          <p id="draftScoreNote" class="score-note"></p>
+          <p id="draftScoreNote" class="score-note"><strong id="draftScoreFavored"></strong><span id="draftScoreStage"></span></p>
           <p id="draftScoreDrivers" class="score-drivers"></p>
           <section id="matchOutlook" class="match-outlook" aria-labelledby="matchOutlookTitle" hidden>
             <h3 id="matchOutlookTitle">Win outlook</h3>
@@ -85,6 +150,8 @@
             </dl>
             <p id="matchOutlookNote" class="score-note"></p>
           </section>
+          </div>
+          </div>
         </section>
         <section id="fearlessTray" class="fearless-tray" aria-label="Champions locked by Fearless Draft" hidden></section>
         <section class="card pool">
@@ -123,6 +190,7 @@
       </div>
     </div>
     <footer>Draft Room isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc. Champion artwork via Data Dragon.</footer>
+    </div>
   </main>
   <dialog id="coachDialog" class="coach" aria-labelledby="coachTitle">
     <div class="dialog-head">
@@ -177,7 +245,7 @@
         </div>
       </div>
       <div class="form-error" id="settingsError" role="alert"></div>
-      <div class="dialog-foot"><button type="button" class="button ghost" id="resetSeries">New series</button><button type="submit" class="button accent">Save settings</button></div>
+      <div class="dialog-foot"><button type="button" class="button ghost close-dialog">Cancel</button><button type="submit" class="button accent" id="saveSettings">Save settings</button></div>
     </form>
   </dialog>
   <dialog id="gamePlanDialog" class="game-plan-dialog" aria-labelledby="gamePlanDialogTitle">
@@ -192,6 +260,10 @@
   <dialog id="resultDialog" aria-labelledby="resultTitle">
     <div class="dialog-head"><div><h2 id="resultTitle">Record game result</h2><p>Choose the winner to advance the series.</p></div><button type="button" class="button ghost close-dialog" aria-label="Close results">×</button></div>
     <div class="result-actions"><button type="button" class="button subtle" data-winner="us"></button><button type="button" class="button subtle" data-winner="them"></button></div>
+  </dialog>
+  <dialog id="historyDialog" aria-labelledby="historyTitle">
+    <div class="dialog-head"><div><h2 id="historyTitle"></h2><p id="historySubtitle"></p></div><button type="button" class="button ghost close-dialog" aria-label="Close game history">×</button></div>
+    <div id="historyBody"></div>
   </dialog>
 </body>
 </html>

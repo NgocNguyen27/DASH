@@ -1,7 +1,8 @@
-import {$, ui, champName, escapeHtml as esc, portrait, signedPoints, titleCase} from "./shared.mjs";
+import {$, ui, champName, escapeHtml as esc, portrait, roleIcon, signedPoints, titleCase} from "./shared.mjs";
 
-const tabs = ["Branches", "Compare", "Player pools", "Composition"];
-let tab = 0, left = 0, right = 1, branch = 0, team = "opponent", available = false;
+const tabs = ["Branches", "Compare"];
+let tab = 0, left = 0, right = 1, branch = 0;
+const roleOrder = ["Top", "Jungle", "Mid", "Bot", "Support"];
 const name = id => esc(champName(id));
 const face = id => `<span class="rec-portrait">${portrait(id)}</span>`;
 const note = text => text ? `<p class="coach-note">${esc(text)}</p>` : "";
@@ -19,17 +20,84 @@ function navigation(active) {
 }
 
 export function renderCoaching() {
-  left = branch = 0;
-  right = 1;
-  const {analysis, state: {config}} = ui.result;
-  $("#coachOverview").innerHTML = `<nav aria-label="Explore draft">${navigation()}</nav>
-    ${analysis.livePlans.map((plan, i) => `<div class="coach-live">
-      <b>${esc(i ? config.opponent : config.team)}</b>
-      ${plan.title ? `<span>${esc(plan.title)} · ${esc(plan.execution)} difficulty</span>`
-        : `<span>Forming · ${plan.locks}/5 picks</span>`}</div>
-      ${plan.risks?.length ? risk(plan.risks[0]) : ""}`).join("")}
-    ${analysis.livePlans.some(p => p.title) && analysis.livePlans.some(p => p.locks < 5) ? note("Provisional · Locked picks only") : ""}`;
-  if ($("#coachDialog").open) refresh();
+  const analysis = ui.result.analysis;
+  const ready = Boolean(analysis && !ui.busy);
+  for (const control of $("#draftTools").querySelectorAll("button")) control.disabled = !ready;
+  const compare = $("#draftTools [data-tool='1']");
+  const compareLabel = analysis?.nextUs?.kind === "ban" ? "Compare bans" : "Compare";
+  compare.setAttribute("aria-label", compareLabel);
+  compare.querySelector(".dock-label").textContent = compareLabel;
+  if (ready) {
+    left = branch = 0;
+    right = 1;
+    if ($("#coachDialog").open) refresh();
+  } else if ($("#coachDialog").open) $("#coachDialog").close();
+
+}
+
+function flyoutState(state) {
+  return (state.open ? " open" : "") + (state.pinned ? ' data-pinned="true"' : "");
+}
+
+export function teamComposition(key, picks, state) {
+  const index = key === "team" ? 0 : 1;
+  const plan = ui.result.analysis?.livePlans[index];
+  const label = picks.length < 5 ? "Provisional composition" : "Locked composition";
+  const summary = plan?.title || (picks.length < 2 ? "Forming · " + picks.length + "/5 picks" : "Assessing locked picks…");
+  const traits = new Set(picks.flatMap(id => ui.catalog.get(id)?.composition || []));
+  const checklist = (ui.initial?.compositionTraits || []).map(trait => {
+    const covered = traits.has(trait);
+    return `<li class="${covered ? "covered" : "missing"}"><span class="checkmark" aria-hidden="true">${covered ? "✓" : "○"}</span>
+      <span>${esc(trait)}</span><span class="check-status">${covered ? "Covered" : "Missing"}</span></li>`;
+  }).join("");
+  const openRoles = index === 0 ? ui.result.analysis?.openRoles : null;
+  return `<details class="team-flyout team-composition"${flyoutState(state)}>
+    <summary title="${label}"><span class="composition-icon" aria-hidden="true"></span>${esc(summary)}</summary>
+    <section class="card team-flyout-panel composition-flyout" aria-label="${label}">
+      <h3>${label}</h3>
+      ${note(plan?.title ? plan.title + " · " + plan.execution + " execution difficulty" : summary)}
+      ${plan?.strengths?.length ? note(plan.strengths[0]) : ""}
+      ${plan?.risks?.length ? risk(plan.risks[0]) : ""}
+      <h4>Composition checklist</h4><ul class="composition-checklist">${checklist}</ul>
+      ${openRoles ? note(openRoles.length ? "Open roles · " + openRoles.join(", ") : "All five roles covered.") : ""}
+    </section>
+  </details>`;
+}
+
+function playerChampion(id, games, record, blocked) {
+  const reason = blocked[id] || (!ui.catalog.has(id) ? "Outside catalog" : "");
+  const result = record ? record.join("/") : games;
+  const detail = champName(id) + " · " + (record ? record[0] + " wins in " + record[1] + " games with known results"
+    + (games > record[1] ? " · " + games + " total appearances" : "") : games + " appearances · Win record unavailable")
+    + (reason ? " · " + reason : "");
+  return `<li class="${reason ? "closed" : ""}" title="${esc(detail)}" aria-label="${esc(detail)}">
+    ${face(id)}<span class="player-record">${result}</span></li>`;
+}
+
+export function teamPlayerPool(key, team, state) {
+  const {playerPools, blocked, state: {config}} = ui.result;
+  const roster = playerPools?.[key] || [];
+  const rank = role => roleOrder.includes(role) ? roleOrder.indexOf(role) : roleOrder.length;
+  const players = [...roster].sort((a, b) => rank(a.role) - rank(b.role));
+  const title = team + " player pool";
+  const message = config.source !== "grid" ? "Player scouting requires GRID match data."
+    : playerPools ? "No GRID lineup available for this team." : "Player history loads with draft analysis.";
+  const rows = players.map(player => {
+    const label = (player.name || "Player") + " · " + (player.role || "Role uncertain");
+    const entries = Object.entries(player.counts).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]));
+    const position = roleOrder.includes(player.role) ? roleIcon(player.role, player.role) : "?";
+    return `<div class="pool-player"><div class="pool-position" aria-label="${esc(label)}" title="${esc(label)}">
+      ${position}<span>${esc(player.name || "—")}</span></div>
+      <ul class="player-champions">${entries.map(([id, games]) => playerChampion(id, games, player.records?.[id], blocked)).join("")}</ul>
+    </div>`;
+  }).join("");
+  return `<details class="team-flyout team-pool"${flyoutState(state)}>
+    <summary class="team-pool-button" aria-label="${esc(title)}" title="${esc(title)}"><span class="team-pool-icon" aria-hidden="true"></span></summary>
+    <section class="card team-flyout-panel player-pool-flyout" aria-label="${esc(title)}">
+      <h3>${esc(title)}</h3>
+      ${players.length ? note("Wins/games with known results · Single number shows appearances") + rows : note(message)}
+    </section>
+  </details>`;
 }
 
 function read(title, plan) {
@@ -106,54 +174,19 @@ function comparison(rows) {
     "Plans use the main projected line for each pick.")}`;
 }
 
-function pools() {
-  const {state: {config}, playerPools, blocked} = ui.result;
-  const roster = playerPools[team] || [];
-  return `<nav>${["team","opponent"].map(key => button("team",key,config[key],key === team)).join("")}</nav>
-    ${roster.length ? `<label><input type="checkbox" id="coachAvailable" ${available ? "checked" : ""}> Available only</label>
-      ${note("Last observed lineup" + (roster[0].day ? " · " + roster[0].day : "") +
-        " · Roles inferred · Up to 45 games per player across teams. Counts show appearances, not proficiency.")}
-      ${roster.map((player,i) => {
-        const entries = Object.entries(player.counts).sort((a,b) => b[1]-a[1]);
-        const open = entries.filter(([id]) => !blocked[id] && ui.catalog.has(id));
-        return `<article><h3>${esc(player.name || "Player " + (i+1))} · ${esc(player.role || "Role uncertain")}</h3>
-          ${note(entries.reduce((sum,[,n]) => sum+n,0) + " games · " + open.length + "/" + entries.length + " champions open")}
-          <div class="coach-pool">${(available ? open : entries).map(([id,n]) => {
-            const reason = blocked[id] || (!ui.catalog.has(id) && "Outside catalog");
-            return `<span class="${reason ? "closed" : ""}">${face(id)}<span>${name(id)} ×${n}
-              ${reason ? "<small>" + esc(reason) + "</small>" : ""}</span></span>`;
-          }).join("") || note("No available champions in this sample.")}</div></article>`;
-      }).join("")}` : note(config.source === "grid" ? "No GRID lineup available for this team." : "Player scouting requires GRID match data.")}`;
-}
-
-function composition() {
-  const {analysis, state: {config}} = ui.result;
-  return note("Based on locked picks. Plans and role assignments can change as the draft develops.") +
-    `<div class="coach-pair">${analysis.livePlans.map((p,i) =>
-      `<article><h3>${esc(i ? config.opponent : config.team)} · ${p.locks}/5</h3>
-        ${p.title ? `<strong>${esc(p.title)}</strong>${note(p.execution + " execution difficulty")}
-          ${p.strengths.map(note).join("")}<h3>First call</h3>${note(p.plan)}
-          <h3>If the setup fails</h3>${note(p.fallback)}
-          ${p.risks.length ? "<h3>Execution risks</h3>" + p.risks.map(risk).join("") : ""}
-          ${analysis.livePlans[1-i].title ? "<h3>How to respond</h3>" + note(p.watch) : ""}`
-          : note("A plan forms after two picks.")}</article>`).join("")}</div>`;
-}
-
 function refresh() {
   const rows = ui.result.analysis.recommendations;
   $("#coachNav").innerHTML = navigation(tab);
-  $("#coachBody").innerHTML = tab === 3 ? composition() : tab === 2 ? pools() :
-    !rows.length ? note("No more ranked actions for our team.") : tab === 1 ? comparison(rows) : branches(rows);
+  $("#coachBody").innerHTML = !rows.length ? note("No more ranked actions for our team.") : tab === 1 ? comparison(rows) : branches(rows);
 }
 
 export function bindCoaching() {
   const dialog = $("#coachDialog");
   function click(event) {
-    const target = event.target.closest("button");
-    if (!target || target.classList.contains("close-dialog")) return;
-    const {tool, root, line, team: selected} = target.dataset;
+    const target = event.target.closest("[data-tool], [data-root], [data-line]");
+    if (!target || target.disabled || !ui.result.analysis) return;
+    const {tool, root, line} = target.dataset;
     if (tool != null) tab = Number(tool);
-    if (selected) team = selected;
     if (line != null) branch = Number(line);
     if (root != null) {
       if (right === Number(root)) right = left;
@@ -163,18 +196,85 @@ export function bindCoaching() {
     refresh();
     if (!dialog.open) dialog.showModal();
     dialog.querySelector("button[aria-pressed=true]" + (tool != null ? "[data-tool]" :
-      root != null ? "[data-root]" : line != null ? "[data-line]" : "[data-team]"))?.focus();
+      root != null ? "[data-root]" : "[data-line]"))?.focus();
   }
-  $("#coachOverview").addEventListener("click",click);
+  $("#draftTools").addEventListener("click",click);
   dialog.addEventListener("click",click);
   dialog.addEventListener("change",event => {
     const key = event.target.dataset.choice;
+    if (!key) return;
     const next = Number(event.target.value);
     if (key === "left") [left,right] = [next, next === right ? left : right];
     if (key === "right") [left,right] = [next === left ? right : left, next];
-    if (!key) available = event.target.checked;
     branch = 0;
     refresh();
-    $(key ? '[data-choice="' + key + '"]' : "#coachAvailable").focus();
+    $('[data-choice="' + key + '"]').focus();
+  });
+  for (const selector of ["#ourTeam", "#opponentTeam"]) bindTeamFlyouts($(selector));
+}
+
+function setFlyout(flyout, open, pinned = false) {
+  if (open) {
+    for (const other of document.querySelectorAll(".team-flyout[open]")) {
+      if (other !== flyout) setFlyout(other, false);
+    }
+  }
+  flyout.open = open;
+  flyout.toggleAttribute("data-pinned", open && pinned);
+  if (open && flyout.classList.contains("team-pool")) positionPlayerPool(flyout);
+}
+
+function positionPlayerPool(flyout) {
+  const team = flyout.closest(".team");
+  const panel = flyout.querySelector(".player-pool-flyout");
+  const trigger = flyout.querySelector("summary").getBoundingClientRect();
+  const teamRect = team.getBoundingClientRect();
+  const left = (document.documentElement.clientWidth - panel.offsetWidth) / 2;
+  team.style.setProperty("--pool-left", (left - teamRect.left - team.clientLeft) + "px");
+  const below = window.innerHeight - trigger.bottom - 8;
+  const above = trigger.top - $("#appHeader").getBoundingClientRect().bottom - 8;
+  const aboveTrigger = below < 135 && above > below;
+  team.style.setProperty("--pool-max-height", Math.max(64, aboveTrigger ? above : below) + "px");
+  const anchor = aboveTrigger ? trigger.top - panel.offsetHeight : trigger.bottom;
+  team.style.setProperty("--pool-top", (anchor - teamRect.top - team.clientTop) + "px");
+}
+
+let flyoutClose;
+function bindTeamFlyouts(panel) {
+  panel.addEventListener("pointerover", event => {
+    const flyout = event.target.closest(".team-flyout");
+    if (event.pointerType === "mouse" && flyout && !flyout.contains(event.relatedTarget)) {
+      window.clearTimeout(flyoutClose);
+      if (!flyout.open) setFlyout(flyout, true);
+    }
+  });
+  panel.addEventListener("pointerout", event => {
+    const flyout = event.target.closest(".team-flyout");
+    if (event.pointerType === "mouse" && flyout && !flyout.contains(event.relatedTarget) && !flyout.hasAttribute("data-pinned")) {
+      window.clearTimeout(flyoutClose);
+      flyoutClose = window.setTimeout(() => {
+        if (!flyout.matches(":hover") && !flyout.hasAttribute("data-pinned")) setFlyout(flyout, false);
+      }, flyout.classList.contains("team-pool") ? 300 : 0);
+    }
+  });
+  panel.addEventListener("click", event => {
+    const summary = event.target.closest(".team-flyout > summary");
+    if (!summary) return;
+    event.preventDefault();
+    const flyout = summary.parentElement;
+    setFlyout(flyout, !flyout.hasAttribute("data-pinned"), true);
   });
 }
+window.addEventListener("resize", () => {
+  const pool = document.querySelector(".team-pool[open]");
+  if (pool) positionPlayerPool(pool);
+});
+document.addEventListener("pointerdown", event => {
+  for (const flyout of document.querySelectorAll(".team-flyout[open]")) {
+    if (!flyout.contains(event.target)) setFlyout(flyout, false);
+  }
+});
+document.addEventListener("keydown", event => {
+  if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
+  for (const flyout of document.querySelectorAll(".team-flyout[open]")) setFlyout(flyout, false);
+});

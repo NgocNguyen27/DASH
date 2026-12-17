@@ -1,21 +1,60 @@
-import {$, canApply, gridReadyKey, previousDraftKey, showNotice, storageKey, ui} from "./draft/shared.mjs";
+import {$, canApply, showNotice, ui} from "./draft/shared.mjs";
 import {bindCoaching, renderCoaching} from "./draft/coaching.mjs";
 import {renderBoard, renderDraftScore, renderPool} from "./draft/board.mjs";
 import {bindGamePlan, renderMacro} from "./draft/macro.mjs";
-import {renderRecommendations, showRecommendation} from "./draft/recommendations.mjs";
-import {applyRanking, bindSettings} from "./draft/settings.mjs";
+import {renderRecommendationLoading, renderRecommendations, showRecommendation} from "./draft/recommendations.mjs";
+import {bindSettings} from "./draft/settings.mjs";
+import {bindSeries, renderSeriesGames} from "./series.mjs";
 
-async function api(path, body) {
-  const response = await fetch(path, body === undefined ? {} : {
+async function api(path, body, signal) {
+  const response = await fetch(path, body === undefined ? {signal} : {
     method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
+    signal,
   });
   const data = await response.json();
-  if (!response.ok) throw new Error(data.error || "Request failed.");
+  if (!response.ok) throw Object.assign(new Error(data.error || "Request failed."), {status: response.status});
   return data;
 }
 
-function saveState() {
-  try { localStorage.setItem(storageKey, JSON.stringify(ui.result.state)); } catch { /* optional */ }
+let analysisRequest;
+function renderAnalysis(error = "") {
+  const pending = ui.busy || !ui.result.analysis;
+  const waiting = pending && !error;
+  for (const panel of ["#recommendations", "#opponentRecommendations", "#draftTools"]) {
+    $(panel).setAttribute("aria-busy", String(waiting));
+  }
+  renderDraftScore(error);
+  renderMacro();
+  renderCoaching();
+  if (pending) {
+    renderRecommendationLoading(error);
+    for (const selector of ["#recommendationContext", "#opponentContext"]) {
+      $(selector).textContent = "";
+    }
+    return;
+  }
+  renderRecommendations();
+}
+
+async function loadAnalysis() {
+  const draft = ui.result;
+  analysisRequest?.abort();
+  const request = new AbortController();
+  analysisRequest = request;
+  renderAnalysis();
+  try {
+    const result = await api("/api/series/analysis", {id: draft.seriesId, revision: draft.revision}, request.signal);
+    if (ui.result !== draft || request.signal.aborted) return;
+    Object.assign(draft, result);
+    renderBoard();
+    renderAnalysis();
+  } catch (error) {
+    if (ui.result !== draft || request.signal.aborted) return;
+    if (error.status === 401) series.expired(error.message);
+    else renderAnalysis(error.message);
+  } finally {
+    if (analysisRequest === request) analysisRequest = null;
+  }
 }
 
 function render(previousCount = ui.result.state.actions.length) {
@@ -23,38 +62,50 @@ function render(previousCount = ui.result.state.actions.length) {
   document.body.classList.toggle("calculating", ui.busy);
   renderBoard();
   renderPool();
-  renderDraftScore();
-  renderMacro();
-  renderRecommendations();
-  renderCoaching();
+  renderSeriesGames();
   // Only animate committed turns. Busy renders, restored drafts and filters reuse the same board.
   if (count > previousCount) {
     for (let index = previousCount; index < count; index++) {
       document.querySelector('.slot.filled[data-turn="' + index + '"]')?.classList.add("just-locked");
     }
-    for (const card of document.querySelectorAll(".rec")) card.classList.add("turn-entry");
   }
+  renderAnalysis();
 }
 
 async function operation(op, onComplete, dialogError = null) {
-  if (!ui.result || ui.busy) return;
+  if (!ui.result?.seriesId || ui.busy) return;
+  const initialDraft = ui.result;
   const previousCount = ui.result.state.actions.length;
   ui.busy = true;
   showNotice();
   if (dialogError) dialogError.textContent = "";
   render();
   try {
-    const response = await api("/api/draft", {state: ui.result.state, operation: op});
+    const {seriesId, revision} = ui.result;
+    const response = await api("/api/series/action", {id: seriesId, revision, operation: op});
+    const previous = ui.result;
+    if (response.revision === previous.revision && previous.analysis && !response.analysis) {
+      response.analysis = previous.analysis;
+    }
+    const sameLineups = ["team", "opponent", "source"].every(
+      key => response.state.config[key] === previous.state.config[key],
+    );
+    if (sameLineups && !response.playerPools) {
+      response.playerPools = previous.playerPools;
+    }
     ui.result = response;
-    saveState();
     if (response.notice) showNotice(response.notice);
     if (onComplete) onComplete(response);
   } catch (error) {
-    if (dialogError) dialogError.textContent = error.message;
+    if (error.status === 401) series.expired(error.message);
+    else if (dialogError) dialogError.textContent = error.message;
     else showNotice(error.message);
   } finally {
     ui.busy = false;
     render(previousCount);
+    if (!$("#draftScreen").hidden && !ui.result.analysis && (ui.result !== initialDraft || analysisRequest === null)) {
+      loadAnalysis();
+    }
   }
 }
 
@@ -71,7 +122,14 @@ document.addEventListener("error", event => {
   img.replaceWith(label);
 }, true);
 
-bindSettings(operation);
+const series = bindSeries(api, result => {
+  ui.result = result;
+  showNotice();
+  render();
+  loadAnalysis();
+});
+$("#retryAnalysis").addEventListener("click", loadAnalysis);
+bindSettings(operation, series.create);
 bindGamePlan();
 bindCoaching();
 $("#choiceActions").addEventListener("click", event => {
@@ -133,8 +191,8 @@ $("#resultDialog").addEventListener("click", event=>{
 
 async function start() {
   try {
-    const data = await api("/api/bootstrap");
-    ui.result = data;
+    const data = await api("/api/bootstrap?setup=1");
+    ui.initial = data;
     ui.champions = data.champions;
     ui.catalog = new Map(data.champions.map(row=>[row.id,row]));
     ui.grid = data.grid;
@@ -143,34 +201,12 @@ async function start() {
     const patchSelect = $("#settingsForm").elements.patch;
     patchSelect.add(new Option("Custom · manual disables", ""));
     for (const patch of data.tournamentPatches) patchSelect.add(new Option("LCS " + patch, patch));
-    for (const {label} of data.analysis.composition) $("#compositionFilter").add(new Option(label, label));
-    let cleared = false;
-    let migrated = false;
-    try {
-      const gridJustBecameAvailable = data.grid.games > 0 && !localStorage.getItem(gridReadyKey);
-      const saved = localStorage.getItem(storageKey);
-      const oldDraft = saved ? null : JSON.parse(localStorage.getItem(previousDraftKey) || "null");
-      const previous = saved ? JSON.parse(saved) : oldDraft?.config
-        ? {config: oldDraft.config, actions: [], games: []} : null;
-      if (previous) {
-        if (previous.config && !previous.config.phaseWeights) {
-          applyRanking(previous.config);
-          migrated = true;
-        }
-        if (gridJustBecameAvailable && previous.config?.source === "demo") previous.config.source = "grid";
-        ui.result = await api("/api/draft", {state:previous, operation:{type:"inspect"}});
-        cleared = Boolean(oldDraft?.actions?.length || oldDraft?.games?.length);
-      }
-      localStorage.setItem(storageKey, JSON.stringify(ui.result.state));
-      localStorage.removeItem(previousDraftKey);
-      if (gridJustBecameAvailable) localStorage.setItem(gridReadyKey, "1");
-    } catch { /* use the fresh server-provided state */ }
-    render();
-    if (cleared || migrated) showNotice([
-      cleared ? "Picks and bans cleared. Your match settings were kept." : "",
-      migrated ? "Your previous ranking mode was retired. Phase weights are now active." : "",
-    ].filter(Boolean).join(" "), "info");
-  } catch (error) { showNotice("Draft Room could not load. " + error.message); }
+    for (const label of data.compositionTraits) $("#compositionFilter").add(new Option(label, label));
+    await series.start();
+  } catch (error) {
+    $("#startupError").hidden = false;
+    $("#startupError").textContent = "Draft Room could not load. " + error.message;
+  }
 }
 
 start();
