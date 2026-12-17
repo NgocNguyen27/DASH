@@ -16,9 +16,9 @@ from draft_room.analysis.ranking_policy import (RANK_FILE, SHORTLIST_SIZE, load_
 from draft_room.artifacts import save_json
 from draft_room.backtests import tune_ranking
 from draft_room.backtests.archive import archive
-from draft_room.backtests.draft_strategy import role_snapshot
+from draft_room.backtests.draft_strategy import fold_inputs
 from draft_room.backtests.recommendations import prepare
-from draft_room.backtests.tune_ranking import final_model, initialize, measures
+from draft_room.backtests.tune_ranking import initialize, measures
 from draft_room.domain.champions import Catalog
 from draft_room.domain.state import schedule
 from draft_room.grid.evaluate import observations, paired_interval, read_results
@@ -145,12 +145,11 @@ def main():
     data = archive(args.grid_root, grouped, catalog)
     validation, holdout = (int(len(grouped) * fraction) for fraction in (.60, .75))
     cutoff = grouped[holdout][0].day
-    roles = role_snapshot(args.grid_root, catalog, grouped[:holdout], cutoff)
     base, _ = observations(grouped, catalog)
-    combined = final_model(base, (validation, holdout))
-    job = partial(build_job, policies=policies, role_data=roles)
     jobs = []
     for start, stop in ((validation, holdout), (holdout, len(grouped))):
+        roles, combined = fold_inputs(args.grid_root, catalog, grouped, base, start)
+        job = partial(build_job, policies=policies, role_data=roles)
         stop = min(stop, start + args.max_series) if args.max_series else stop
         print(f"Preparing pick decisions for series {start}–{stop - 1}.", flush=True)
         _, built, _ = prepare(grouped, data, catalog, combined, start, stop=stop, include_outcomes=False,

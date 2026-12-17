@@ -41,6 +41,7 @@ class History(MatchHistory):
         self.scouting["lane"] = defaultdict(lambda: [0, 0])
         self.recent = defaultdict(lambda: deque(maxlen=72))
         self.lane = lane
+        self.role_counts = defaultdict(Counter)
 
     def strength_at(self, game):
         a = tuple(pid for pid, _ in game.lineup_a)
@@ -58,6 +59,8 @@ class History(MatchHistory):
             self.recent[game.a].appendleft((game.side_a, game.picks_a, game.bans_a))
             self.recent[game.b].appendleft((game.side_b, game.picks_b, game.bans_b))
             for role, a, b, gold in self.lane.get(game.key, ()):
+                self.role_counts[a][role] += 1
+                self.role_counts[b][role] += 1
                 stat = self.scouting["lane"][f"{role}|{ordered_pair(a, b)}"]
                 stat[0] += gold if a < b else -gold
                 stat[1] += 1
@@ -219,7 +222,8 @@ def sampled_slots(candidate_games, rng):
 
 
 def prepare(grouped, archive_data, catalog, combined, start, *, stop=None,
-            build_job=task_for, include_outcomes=True, include_duos=False, select_slots=sampled_slots):
+            build_job=task_for, include_outcomes=True, include_duos=False, select_slots=sampled_slots,
+            outcome_extra=None):
     history = History(archive_data["lane"], catalog if include_duos else None)
     delayed = []
     examples = []
@@ -250,6 +254,8 @@ def prepare(grouped, archive_data, catalog, combined, start, *, stop=None,
                 samples[side] = history.sample(home, side), history.sample(enemy, other(side))
             if include_outcomes and len(game.bans_a) == len(game.bans_b) == 5:
                 features = outcome_features(game, board, previous, history, samples, catalog)
+                if outcome_extra:
+                    features.update(outcome_extra(game, board, previous, history, samples))
                 examples.append((index, features, game.winner_a, bool(previous and board[2])))
             previous.append({"actions": board[3], "winner_a": bool(game.winner_a),
                              "side": game.side_a, "first": board[1]})

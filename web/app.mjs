@@ -1,8 +1,9 @@
 import {$, canApply, gridReadyKey, previousDraftKey, showNotice, storageKey, ui} from "./draft/shared.mjs";
+import {bindCoaching, renderCoaching} from "./draft/coaching.mjs";
 import {renderBoard, renderDraftScore, renderPool} from "./draft/board.mjs";
 import {bindGamePlan, renderMacro} from "./draft/macro.mjs";
 import {renderRecommendations, showRecommendation} from "./draft/recommendations.mjs";
-import {bindSettings} from "./draft/settings.mjs";
+import {applyRanking, bindSettings} from "./draft/settings.mjs";
 
 async function api(path, body) {
   const response = await fetch(path, body === undefined ? {} : {
@@ -17,16 +18,27 @@ function saveState() {
   try { localStorage.setItem(storageKey, JSON.stringify(ui.result.state)); } catch { /* optional */ }
 }
 
-function render() {
+function render(previousCount = ui.result.state.actions.length) {
+  const count = ui.result.state.actions.length;
+  document.body.classList.toggle("calculating", ui.busy);
   renderBoard();
   renderPool();
   renderDraftScore();
   renderMacro();
   renderRecommendations();
+  renderCoaching();
+  // Only animate committed turns. Busy renders, restored drafts and filters reuse the same board.
+  if (count > previousCount) {
+    for (let index = previousCount; index < count; index++) {
+      document.querySelector('.slot.filled[data-turn="' + index + '"]')?.classList.add("just-locked");
+    }
+    for (const card of document.querySelectorAll(".rec")) card.classList.add("turn-entry");
+  }
 }
 
 async function operation(op, onComplete, dialogError = null) {
   if (!ui.result || ui.busy) return;
+  const previousCount = ui.result.state.actions.length;
   ui.busy = true;
   showNotice();
   if (dialogError) dialogError.textContent = "";
@@ -42,7 +54,7 @@ async function operation(op, onComplete, dialogError = null) {
     else showNotice(error.message);
   } finally {
     ui.busy = false;
-    render();
+    render(previousCount);
   }
 }
 
@@ -61,6 +73,7 @@ document.addEventListener("error", event => {
 
 bindSettings(operation);
 bindGamePlan();
+bindCoaching();
 $("#choiceActions").addEventListener("click", event => {
   const button = event.target.closest("[data-axis]");
   const turn = ui.result?.choiceTurn;
@@ -132,6 +145,7 @@ async function start() {
     for (const patch of data.tournamentPatches) patchSelect.add(new Option("LCS " + patch, patch));
     for (const {label} of data.analysis.composition) $("#compositionFilter").add(new Option(label, label));
     let cleared = false;
+    let migrated = false;
     try {
       const gridJustBecameAvailable = data.grid.games > 0 && !localStorage.getItem(gridReadyKey);
       const saved = localStorage.getItem(storageKey);
@@ -139,6 +153,10 @@ async function start() {
       const previous = saved ? JSON.parse(saved) : oldDraft?.config
         ? {config: oldDraft.config, actions: [], games: []} : null;
       if (previous) {
+        if (previous.config && !previous.config.phaseWeights) {
+          applyRanking(previous.config);
+          migrated = true;
+        }
         if (gridJustBecameAvailable && previous.config?.source === "demo") previous.config.source = "grid";
         ui.result = await api("/api/draft", {state:previous, operation:{type:"inspect"}});
         cleared = Boolean(oldDraft?.actions?.length || oldDraft?.games?.length);
@@ -148,7 +166,10 @@ async function start() {
       if (gridJustBecameAvailable) localStorage.setItem(gridReadyKey, "1");
     } catch { /* use the fresh server-provided state */ }
     render();
-    if (cleared) showNotice("Picks and bans cleared. Your match settings were kept.", "info");
+    if (cleared || migrated) showNotice([
+      cleared ? "Picks and bans cleared. Your match settings were kept." : "",
+      migrated ? "Your previous ranking mode was retired. Phase weights are now active." : "",
+    ].filter(Boolean).join(" "), "info");
   } catch (error) { showNotice("Draft Room could not load. " + error.message); }
 }
 

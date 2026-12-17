@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from draft_room.analysis.draft_strategy import (
     DIVE, HYPERCARRY, PEEL, POKE, SIDE_PRESSURE, composition_profile,
 )
+from draft_room.analysis.execution import game_plan
 from draft_room.analysis.game_patterns import analyze_patterns
 from draft_room.domain.champions import ENGAGE, FRONTLINE, ROLES
 
@@ -80,24 +81,6 @@ OPPONENT_ACTIONS = {
                   "Track stacked waves and missing players. Hold vision around the lane entrances and get cover before the wave hits."),
 }
 
-OUR_PLAYBOOK = {
-    "Poke / siege": "Arrive to objectives early. Set vision, push mid, and use ranged damage to force rivals off entrances.",
-    "Dive": "Push a side wave first. Enter together from fog and call one target before committing engage.",
-    "Protect the hypercarry": "Keep frontline and peel with the carry through objective setups. Let the carry collect safe waves.",
-    "Hypercarry + four protectors": "Keep frontline and peel with the carry through objective setups. Let the carry collect safe waves.",
-    "Peel / disengage": "Hold disengage for their first commit and fight from positions your carries can retreat through.",
-    "Side-lane pressure": "Send your side-lane threat out before the objective. Sync its wave with the group's mid push.",
-}
-OPPONENT_PLAYBOOK = {
-    "Dive": "Ward flanks early and keep peel available when their engage champions leave vision.",
-    "Poke / siege": "Get river vision before they can set up poke. Use a side entrance if the main choke is covered.",
-    "Protect the hypercarry": "Draw out peel before committing to their carry. Keep a second angle available.",
-    "Hypercarry + four protectors": "Draw out peel before committing to their carry. Keep a second angle available.",
-    "Peel / disengage": "Bait out disengage and stagger your re-entry. Avoid committing every engage spell at once.",
-    "Side-lane pressure": "Assign someone to catch the side wave early so the rest of the team can move to objectives.",
-}
-
-
 def comparable_drafts(archive, picks, plan, catalog):
     current = {role: champion for champion, role in plan.items()}
     tiers = [[], [], []]
@@ -124,7 +107,8 @@ def comparable_drafts(archive, picks, plan, catalog):
                 if len(changes) == swaps:
                     tiers[swaps].append((row, changes))
             continue
-        tiers[0].append((row, changes))
+        if not current or not row.get("roles") or current == row["roles"]:
+            tiers[0].append((row, changes))
     matches = tiers[0] + tiers[1]
     if len(matches) < 4:
         matches += tiers[2][:12 - len(matches)]
@@ -152,6 +136,8 @@ def evidence_card(primary, comparison, pattern, group, opposing):
     repeated = len(covered) >= 3 and len(hits) >= 2 and rate >= .60
     row, changes = hits[0]
     title, action = OPPONENT_ACTIONS[pattern.metric] if opposing else (pattern.title, pattern.action)
+    if not repeated:
+        action = "Replay example only. Check the wave, vision and rotations before drawing a conclusion."
     main_count = f"{len(hits)}/{len(covered)} {group}"
     counter_label = "losses" if group.endswith("wins") else "wins"
     other_count = f" · {opposite_hits}/{len(counter)} {counter_label}" if counter else ""
@@ -175,15 +161,6 @@ def recommendations(primary, comparison, patterns, group, *, opposing=False):
     return list(repeated.values())[:2] or [item for _, item in candidates[:1]]
 
 
-def composition_read(ours, opponents):
-    own = next((OUR_PLAYBOOK[profile] for profile in composition_profile(ours)), None)
-    rival = next((OPPONENT_PLAYBOOK[profile] for profile in composition_profile(opponents)), None)
-    return {
-        "plan": own or "Set up the first objective with mid and the adjacent side wave pushed. Reset together before entering river.",
-        "watch": rival or "Track the opposing jungler's first route and save vision for the side with the larger incoming wave.",
-    }
-
-
 def analyze_macro(archive, ours, opponents, our_plan, their_plan, catalog, source, teams=("", "")):
     own = comparable_drafts(archive or [], ours, our_plan, catalog)
     rival = comparable_drafts(archive or [], opponents, their_plan, catalog)
@@ -198,6 +175,6 @@ def analyze_macro(archive, ours, opponents, our_plan, their_plan, catalog, sourc
             "losses": recommendations(losses, wins, LOSS_PATTERNS, "losses"),
             "warnings": recommendations(rival_wins or rival, rival_losses if rival_wins else [], WIN_PATTERNS,
                                         "opponent wins" if rival_wins else "opponent games", opposing=True),
-            "composition": composition_read(ours, opponents),
+            "composition": game_plan(ours, opponents, our_plan, their_plan, catalog),
             "profiles": {"ours": composition_profile(ours), "opponent": composition_profile(opponents)},
             "patterns": patterns}

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="theme-color" content="#101217">
+  <meta name="theme-color" content="#090e1c">
   <meta name="description" content="Rehearse League of Legends tournament drafts with a local scouting assistant.">
   <title>Draft Room</title>
   <link rel="stylesheet" href="/styles.css">
@@ -67,6 +67,7 @@
           </div>
           <div id="gamePlanProgress" class="game-plan-progress" role="progressbar" aria-label="Picks locked" aria-valuemin="0" aria-valuemax="10" aria-valuenow="0"><span></span></div>
         </section>
+        <section class="card coach" id="coachOverview" aria-label="Live draft tools"></section>
         <section id="draftScore" class="card draft-score" aria-labelledby="draftScoreTitle" hidden>
           <div class="score-head">
             <h2 id="draftScoreTitle">Draft edge</h2>
@@ -115,7 +116,7 @@
       <div class="side-column opponent-column">
         <article id="opponentTeam" class="team card" aria-label="Opponent draft"></article>
         <section class="analysis-card card opponent-analysis" aria-labelledby="opponentTitle">
-          <h2 id="opponentTitle">Opponent predictions</h2>
+          <h2 id="opponentTitle">Opponent options</h2>
           <div id="opponentRecommendations" class="recommendations" aria-label="Opponent's next action"></div>
           <p id="opponentContext" class="sample forecast-context"></p>
         </section>
@@ -123,32 +124,57 @@
     </div>
     <footer>Draft Room isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc. Champion artwork via Data Dragon.</footer>
   </main>
-  <dialog id="recommendationDialog" aria-labelledby="recommendationTitle">
+  <dialog id="coachDialog" class="coach" aria-labelledby="coachTitle">
     <div class="dialog-head">
-      <div><h2 id="recommendationTitle"></h2><p id="recommendationSubtitle" class="sample"></p></div>
+      <div><h2 id="coachTitle">Draft room</h2><p>Explore scenarios without changing the board.</p></div>
+      <button type="button" class="button ghost close-dialog" aria-label="Close draft tools">×</button>
+    </div>
+    <nav id="coachNav" aria-label="Draft tools"></nav>
+    <div id="coachBody"></div>
+  </dialog>
+  <dialog id="recommendationDialog" aria-labelledby="recommendationTitle">
+    <div class="dialog-head why-head">
+      <div id="recommendationPortrait" class="rec-portrait" aria-hidden="true"></div>
+      <div class="why-heading"><h2 id="recommendationTitle"></h2><p id="recommendationSubtitle"></p></div>
       <button type="button" class="button ghost close-dialog" aria-label="Close recommendation">×</button>
     </div>
-    <div id="recommendationEvidence"></div>
+    <div class="why-layout">
+      <div id="recommendationTabs" role="tablist" aria-orientation="vertical" aria-label="Recommendation evidence"></div>
+      <div id="recommendationEvidence"></div>
+    </div>
   </dialog>
   <dialog id="settingsDialog" aria-labelledby="settingsTitle">
     <form id="settingsForm">
       <header class="dialog-head"><div><h2 id="settingsTitle">Match settings</h2><p>Choose the teams and tournament rules for this rehearsal.</p></div><button type="button" class="button ghost close-dialog" aria-label="Close settings">×</button></header>
-      <div class="form-grid">
-        <label>Our team<span class="team-selector"><span id="gridTeamLogo" aria-hidden="true"></span><select name="gridTeam" required></select></span></label>
-        <label>Opponent<span class="team-selector"><span id="gridOpponentLogo" aria-hidden="true"></span><select name="gridOpponent" required></select></span></label>
-        <label id="demoTeamField" hidden>Custom team name<input name="team" maxlength="60" required disabled></label>
-        <label id="demoOpponentField" hidden>Custom opponent name<input name="opponent" maxlength="60" required disabled></label>
-        <label>Our map side<select name="side"><option value="blue">Blue</option><option value="red">Red</option></select></label>
-        <label>First draft pick<select name="first"><option value="blue">Blue side</option><option value="red">Red side</option></select></label>
-        <label>Series format<select name="format"><option value="1">Best of 1</option><option value="3">Best of 3</option><option value="5">Best of 5</option></select></label>
-        <label>Scouting data<select name="source"><option value="demo">Synthetic demo</option><option value="grid">Local GRID import</option></select></label>
-        <label>Draft rules<select name="rules"><option value="lcs">LCS 2026 · Right of Choice</option><option value="manual">Manual side and pick order</option></select></label>
-        <label>Tournament patch<select name="patch" aria-describedby="patchHelp"></select></label>
-        <p id="patchHelp" class="sample full">Choose the event’s patch to apply LCS champion restrictions. Add event-specific disables below.</p>
-        <label class="check full"><input type="checkbox" name="fearless"> Full Fearless Draft <small>Prior picks by both teams are unavailable across the series.</small></label>
-        <label class="full">Our comfort champions <span class="muted">(optional)</span><input name="comfort" placeholder="Azir, Vi, Rakan"></label>
-        <label class="full">Planned pick to protect <span class="muted">(optional)</span><input name="plannedPick" placeholder="Champion name"></label>
-        <label class="full">Event-disabled champions <span class="muted">(optional)</span><input name="disabled" placeholder="Champion names, separated by commas"></label>
+      <div class="settings-body">
+        <div class="form-grid">
+          <label>Our team<span class="team-selector"><span id="gridTeamLogo" aria-hidden="true"></span><select name="gridTeam" required></select></span></label>
+          <label>Opponent<span class="team-selector"><span id="gridOpponentLogo" aria-hidden="true"></span><select name="gridOpponent" required></select></span></label>
+          <label id="demoTeamField" hidden>Custom team name<input name="team" maxlength="60" required disabled></label>
+          <label id="demoOpponentField" hidden>Custom opponent name<input name="opponent" maxlength="60" required disabled></label>
+          <label>Our map side<select name="side"><option value="blue">Blue</option><option value="red">Red</option></select></label>
+          <label>First draft pick<select name="first"><option value="blue">Blue side</option><option value="red">Red side</option></select></label>
+          <label>Series format<select name="format"><option value="1">Best of 1</option><option value="3">Best of 3</option><option value="5">Best of 5</option></select></label>
+          <label>Scouting data<select name="source"><option value="demo">Synthetic demo</option><option value="grid">Local GRID import</option></select></label>
+          <label>Draft rules<select name="rules"><option value="lcs">LCS 2026 · Right of Choice</option><option value="manual">Manual side and pick order</option></select></label>
+          <label>Tournament patch<select name="patch" aria-describedby="patchHelp"></select></label>
+          <p id="patchHelp" class="sample full">Choose the event’s patch to apply LCS champion restrictions. Add event-specific disables below.</p>
+          <label class="check full"><input type="checkbox" name="fearless"> Full Fearless Draft <small>Prior picks by both teams are unavailable across the series.</small></label>
+          <label class="full">Draft ranking<select name="rankingMode">
+            <option value="phase">Phase weights (default)</option>
+            <optgroup label="Experimental scoring with phase weights">
+              <option value="trade">Response risk</option>
+              <option value="lane">Late-pick safety</option>
+              <option value="proficiency">Player proficiency</option>
+              <option value="resources">Fearless resources</option>
+              <option value="all">All four strategy signals</option>
+              <option value="combined">Pick packages</option>
+            </optgroup>
+          </select><small>Why? shows available strategy evidence and pick packages. Only the selected experiment adds them to the score.</small></label>
+          <label class="full">Our comfort champions <span class="muted">(optional)</span><input name="comfort" placeholder="Azir, Vi, Rakan"></label>
+          <label class="full">Planned pick to protect <span class="muted">(optional)</span><input name="plannedPick" placeholder="Champion name"></label>
+          <label class="full">Event-disabled champions <span class="muted">(optional)</span><input name="disabled" placeholder="Champion names, separated by commas"></label>
+        </div>
       </div>
       <div class="form-error" id="settingsError" role="alert"></div>
       <div class="dialog-foot"><button type="button" class="button ghost" id="resetSeries">New series</button><button type="submit" class="button accent">Save settings</button></div>
@@ -163,8 +189,8 @@
     <div id="gamePlanTabs" class="plan-tabs" role="tablist" aria-label="Game plan categories"></div>
     <div id="gamePlanBody" class="plan-body" role="tabpanel" tabindex="0"></div>
   </dialog>
-  <dialog id="resultDialog">
-    <div class="dialog-head"><div><h2>Record game result</h2><p>Choose the winner to advance the series.</p></div><button type="button" class="button ghost close-dialog" aria-label="Close results">×</button></div>
+  <dialog id="resultDialog" aria-labelledby="resultTitle">
+    <div class="dialog-head"><div><h2 id="resultTitle">Record game result</h2><p>Choose the winner to advance the series.</p></div><button type="button" class="button ghost close-dialog" aria-label="Close results">×</button></div>
     <div class="result-actions"><button type="button" class="button subtle" data-winner="us"></button><button type="button" class="button subtle" data-winner="them"></button></div>
   </dialog>
 </body>

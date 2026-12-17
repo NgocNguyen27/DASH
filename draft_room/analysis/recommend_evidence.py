@@ -107,10 +107,11 @@ class Scouting:
             wins, n = self.data["versus"].get(key, (0, 0))
             if n:
                 record = (wins if cid < rival else n - wins, n)
-                outcomes.append(reason("Head-to-head game results", f"Against {catalog.name(rival)}: "
+                outcomes.append({**reason("Head-to-head game results", f"Against {catalog.name(rival)}: "
                                        f"{record_text(record)} across all roles.",
                                        rate_points(record, .5, 25, 2, 8),
-                                       f"Won {record[0]} of {record[1]} games against {catalog.name(rival)}."))
+                                       f"Won {record[0]} of {record[1]} games against {catalog.name(rival)}."),
+                                 "rival": rival})
             roles = set(catalog.by_id.get(cid, {}).get("roles", ())) & set(
                 catalog.by_id.get(rival, {}).get("roles", ())) & LANING_ROLES
             if lane_roles is not None:
@@ -121,11 +122,12 @@ class Scouting:
                     average = (gold if cid < rival else -gold) / games
                     shrunk = average * games / (games + 12)
                     points = min(.6, max(-.6, shrunk / 700)) if games >= 5 else 0.0
-                    lanes.append(reason("Inferred lane gold", f"{role} against {catalog.name(rival)}: "
+                    lanes.append({**reason("Inferred lane gold", f"{role} against {catalog.name(rival)}: "
                                         f"{average:+,.0f} gold around 15 min ({games} games). "
                                         "Roles inferred from the recorded compositions.",
                                         points, f"Averaged {average:+,.0f} gold near 15 min against "
-                                        f"{catalog.name(rival)} in {games} inferred {role} matchups."))
+                                        f"{catalog.name(rival)} in {games} inferred {role} matchups."),
+                                  "rival": rival})
         # Each category contributes its strongest supported result. Show sparse
         # results for context when no comparison reaches the minimum sample.
         for group in (outcomes, lanes):

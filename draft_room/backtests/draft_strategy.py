@@ -313,7 +313,7 @@ def summarize(rows):
 
 
 def role_snapshot(root, catalog, grouped, cutoff):
-    path = RUNTIME / "strategy-backtest-roles.json"
+    path = RUNTIME / f"strategy-backtest-roles-{cutoff}.json"
     signature = grid_database_signature(GRID_DB)
     if path.is_file():
         data = json.loads(path.read_text(encoding="utf-8"))
@@ -323,7 +323,17 @@ def role_snapshot(root, catalog, grouped, cutoff):
     data = build_from_games(root, GRID_DB, catalog, 60, games)
     data["cutoff"] = cutoff
     save_json(path, data)
-    return data
+    # Normalize nested defaultdict factories before sending snapshots to worker processes.
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def fold_inputs(root, catalog, grouped, base, start):
+    """Freeze both role evidence and strength training before the first evaluation day."""
+    cutoff = grouped[start][0].day
+    earlier = [i for i in range(start) if max(g.day for g in grouped[i]) < cutoff]
+    roles = role_snapshot(root, catalog, [grouped[i] for i in earlier], cutoff)
+    training = [base[i] for i in earlier]
+    return roles, final_model(training, (int(.8 * len(training)), len(training)))
 
 
 def print_comparison(label, result):

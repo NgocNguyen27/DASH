@@ -3,18 +3,25 @@
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
 
+from draft_room.analysis.coaching import live_plans, opponent_view, predictions, previews
 from draft_room.analysis.draft_score import balance, draft_factors, factor_drivers, pick_rate, role_assignments, role_coverage
 from draft_room.analysis.draft_strategy import DraftStrategy, RolePlans, composition_profile, low_support_detail
 from draft_room.analysis.duo_priority import DuoPlanner
+from draft_room.analysis.execution import projected_read
 from draft_room.analysis.fearless_strategy import evaluate_fearless, future_games
 from draft_room.analysis.later_picks import later_pick_effects, later_pick_points
 from draft_room.analysis.macro_strategy import analyze_macro
 from draft_room.analysis.match_model import grid_matchup, sigmoid
 from draft_room.analysis.pick_priority import PickPriority
-from draft_room.analysis.ranking_policy import (LATER_NET, LATER_WEIGHT, LEGACY, SHORTLIST_SCALE, SHORTLIST_SIZE,
+from draft_room.analysis.ranking_policy import (LATER_NET, LEGACY, SHORTLIST_SCALE, SHORTLIST_SIZE, final_weights,
+                            raw_scouting, scout_score,
                             projections_affect_rank,
                             rank_components, rank_key,
                             scout_breakdown, shortlist_priority)
+from draft_room.analysis.rotation import rotation_lines
+from draft_room.analysis.shortlist import contextual_roots, context_bonus
+from draft_room.analysis.phase_weights import PHASE_WEIGHTS, UNIT, adjustment
+from draft_room.analysis.strategic import attach_evidence
 from draft_room.analysis.recommend_evidence import CATEGORIES, Scouting, evidence_points, reason, record_text, win_rate
 from draft_room.domain.champions import CARRY, COMPOSITION_TRAITS, ENGAGE, FRONTLINE, MAGIC, PAIRINGS, ROLES
 from draft_room.domain.state import ACTIONS, blocked, choice_turn, finished, next_move, other, schedule
@@ -189,7 +196,7 @@ def legal_choices(state, catalog):
     return [row for row in catalog.rows if row["id"] not in unavailable]
 
 
-def complete_draft(state, catalog, home, enemy, *, until=None, forced=None, alternate_slot=None):
+def complete_draft(state, catalog, home, enemy, *, until=None, forced=None, alternate_slot=None, projection_cache=None):
     config = state["config"]
     our_side = config["side"]
     order = schedule(config["first"])
@@ -213,8 +220,18 @@ def complete_draft(state, catalog, home, enemy, *, until=None, forced=None, alte
             history, rival_history = (home, enemy) if side == our_side else (enemy, home)
             comfort = config["comfort"] if side == our_side else ()
             alternate = alternate_slot is not None and index % 4 == alternate_slot
-            options = ranked(kind, choices, picks[side], picks[other(side)], history, rival_history,
-                             comfort, catalog, limit=2 if alternate else 1)
+            if projection_cache is None:
+                options = ranked(kind, choices, picks[side], picks[other(side)], history, rival_history,
+                                 comfort, catalog, limit=2 if alternate else 1)
+            else:
+                # Plain projection scores are independent of which other champions
+                # remain legal. Cache the ordering only within this decision.
+                key = kind, side, tuple(picks[side]), tuple(picks[other(side)])
+                if key not in projection_cache:
+                    rows = ranked(kind, catalog.rows, picks[side], picks[other(side)], history,
+                                  rival_history, comfort, catalog, limit=None)
+                    projection_cache[key] = [{"id": r["id"]} for r in rows]
+                options = [r for r in projection_cache[key] if r["id"] not in banned]
             if options:
                 champion = options[1 if alternate and len(options) > 1 else 0]["id"]
             else:
@@ -270,7 +287,7 @@ def score_drivers(factors, matchup, count=2):
     return factor_drivers(factors, count)
 
 
-def projected_factors(state, catalog, home, enemy, matchup):
+def projected_factors(state, catalog, home, enemy, matchup, projection_cache=None):
     order_length = len(schedule(state["config"]["first"]))
     if len(state["actions"]) == order_length:
         return scoring_factors(state, catalog, home, enemy, matchup), True, dict.fromkeys(
@@ -279,7 +296,8 @@ def projected_factors(state, catalog, home, enemy, matchup):
     locks = {}
     full = True
     for alternate_slot, weight in PROJECTION_LINES:
-        completed = complete_draft(state, catalog, home, enemy, alternate_slot=alternate_slot)
+        completed = complete_draft(state, catalog, home, enemy, alternate_slot=alternate_slot,
+                                   projection_cache=projection_cache)
         full &= len(completed["actions"]) == order_length
         for move in completed["actions"]:
             if move["kind"] == "pick":
@@ -349,6 +367,42 @@ def weighted_fearless(rows, weight):
         weighted.append({**row, "points": points, "weight": weight, "rawPoints": row["points"]})
         running = next_total
     return weighted
+
+
+def recommendation_tagline(row, scouting, home, enemy, config, catalog):
+    """Summarize one well-supported reason without repeating the numerical evidence."""
+    cid = row["id"]
+    pick = row["kind"] == "pick"
+    if row.get("roleConflict"):
+        return "Check the lane assignments before locking this in."
+    if row.get("optionalFlex"):
+        return "Keeps our lane assignments flexible."
+    if pick:
+        matchups = [entry for entry in row["stageReasons"] if entry.get("rival") and entry["points"] >= .12]
+        if matchups:
+            rival = max(matchups, key=lambda entry: entry["points"])["rival"]
+            return f"Favorable lane matchup into {catalog.name(rival)}."
+        if any(entry["label"] == "Our comfort" for entry in row["shortlistReasons"]):
+            return "One of our designated comfort picks."
+    sample = home if pick else enemy
+    count = sample["picks"].get(cid, 0)
+    if count >= 3 and count / max(1, sample["games"]) >= .12:
+        return "A familiar pick for our team." if pick else "Takes away a familiar pick from the opponent."
+    if scouting:
+        actor = config["team" if pick else "opponent"].casefold()
+        team = scouting.record(actor, cid)
+        if team[1] >= 8 and win_rate(team) >= max(.60, win_rate(scouting.total(actor)) + .05):
+            return "Our team has a strong record on this pick." if pick else "Denies a pick the opponent wins with often."
+        archive = scouting.record("*", cid)
+        if archive[1] >= 12 and win_rate(archive) >= .60:
+            return "High historical win rate across GRID." if pick else "Denies a champion with a high historical win rate."
+    if any(entry["label"] == "Composition" for entry in row["cardReasons"]):
+        return "Adds a tool our composition is missing."
+    if any(entry["label"] == "Engage denial" for entry in row["cardReasons"]):
+        return "Takes away a reliable engage option."
+    if row["draftDelta"] is not None and row["draftDelta"] > 0:
+        return "Improves our projected draft."
+    return "Scouting support is limited for this option."
 
 
 def recommendation_reasons(row, scouting, home, enemy, config):
@@ -443,6 +497,11 @@ def recommendation_reasons(row, scouting, home, enemy, config):
 
     result = entries[:3]
     result.insert(0 if row["pickStage"] == "Early pick" else len(result), win_reason)
+    if row.get("rotationText"):
+        result.insert(1, {"label": "Possible line", "text": row["rotationText"], "context": True})
+    if (read := row.get("executionRead")) and read["locks"] >= 6:
+        result.insert(1, {"label": "Projected plan", "text": read["plan"] + ". " + (read["risk"] or read["strength"]),
+                          "context": True})
     result.extend(series_reasons(row))
     blind_risk = next((entry for entry in row["strategyReasons"] if entry["label"] == "Blind-pick risk"), None)
     if blind_risk:
@@ -511,11 +570,11 @@ def recommendation_candidates(state, prefix, catalog, home, enemy, order, slot, 
     return CandidateSlate(rows, flex_candidates(candidates), policy, priority.stage, bool(tuned), chances)
 
 
-def project_option(prefix, cid, catalog, home, enemy, matchup, baseline, future):
+def project_option(prefix, cid, catalog, home, enemy, matchup, baseline, future, projection_cache=None):
     factors, full, locks = baseline
     if full:
         alternative = complete_draft(prefix, catalog, home, enemy, until=len(prefix["actions"]) + 1, forced=cid)
-        after, complete, alternate_locks = projected_factors(alternative, catalog, home, enemy, matchup)
+        after, complete, alternate_locks = projected_factors(alternative, catalog, home, enemy, matchup, projection_cache)
         if complete:
             preview = score_balance(after, matchup)
             swing = round(preview["ours"] - score_balance(factors, matchup)["ours"], 1)
@@ -529,17 +588,29 @@ def project_option(prefix, cid, catalog, home, enemy, matchup, baseline, future)
 def rank_option(row, slate, projection):
     swing, preview, drivers, fearless = projection
     policy = slate.policy
-    draft_points, fit_points, future_points, total = rank_components(
-        swing, row["score"], row["scoutingPoints"], evidence_points(fearless), policy)
-    later_weight = policy.get("later", LATER_WEIGHT)
-    later_points = round(row.get("laterPoints", 0.0) * later_weight, 3)
+    weights = final_weights(policy)
+    if policy.get("final"):
+        scout = scout_score(raw_scouting(row["scoutingReasons"]), weights)
+        draft_points = round((swing or 0.0) * weights["draft"], 3)
+        fit_points = round(row["score"] / SHORTLIST_SCALE * weights["fit"], 3)
+        future_points = round(evidence_points(fearless) * weights["fearless"], 3)
+        total = round(draft_points + fit_points + scout + future_points, 3)
+    else:
+        scout = row["scoutingPoints"]
+        draft_points, fit_points, future_points, total = rank_components(
+            swing, row["score"], scout, evidence_points(fearless), policy)
+    stage, duo, strategy = (round(row[key] * weights[name], 3) for key, name in
+                            (("stagePoints", "stage"), ("duoPoints", "duo"), ("strategyPoints", "strategy")))
+    later_points = round(row.get("laterPoints", 0.0) * weights["later"], 3)
     return {**row, "draftDelta": swing, "projectedScore": preview, "swingDrivers": drivers,
-            "fearlessReasons": weighted_fearless(fearless, policy["fearless"]), "fearlessPoints": future_points,
+            "fearlessReasons": weighted_fearless(fearless, weights["fearless"]), "fearlessPoints": future_points,
             "laterPickReasons": weighted_later(row.get("laterEvidence", []), row.get("laterPoints", 0.0),
-                                               later_weight),
+                                               weights["later"]),
             "laterRankPoints": later_points, "draftRankPoints": draft_points, "fitRankPoints": fit_points,
-            "rankScore": round(total + row["stagePoints"] + row["duoPoints"] + row["strategyPoints"]
-                               + later_points, 3),
+            "scoutRankPoints": scout, "stageRankPoints": stage, "duoRankPoints": duo,
+            "strategyRankPoints": strategy, "finalWeights": weights,
+            "rankScore": round(round(total + stage + duo + strategy + later_points, 3)
+                               + row.get("rotationPoints", 0.), 3),
             "pickStage": slate.stage, "rankWeights": policy, "rankTuned": slate.tuned,
             "shortlistScale": SHORTLIST_SCALE}
 
@@ -547,7 +618,11 @@ def rank_option(row, slate, projection):
 def rank_recommendations(slate, catalog, project, *, shortlist_size=SHORTLIST_SIZE):
     evaluated = {row["id"]: rank_option(row, slate, project(row["id"])) for row in slate.rows[:shortlist_size]}
     options = sorted(evaluated.values(), key=lambda row: rank_key(
-        row["draftDelta"], row["rankScore"], recommendation_priority(row), catalog.name(row["id"])))
+        row["draftDelta"], round(row["rankScore"] - row.get("rotationPoints", 0.), 3),
+        recommendation_priority(row), catalog.name(row["id"])))
+    # Preserve the original order on ties, exactly as in the paired replay.
+    if any("rotationPoints" in row for row in options):
+        options.sort(key=lambda row: (row["draftDelta"] is None, -row["rankScore"]))
     shown = options[:3]
     shown_ids = {row["id"] for row in shown}
     for _, row, detail in slate.flexes:
@@ -580,7 +655,20 @@ def score_options(state, catalog, home, enemy, current, matchup, scouting, polic
     if not next_us:
         return next_us, [], score
 
-    prefix = complete_draft(state, catalog, home, enemy, until=next_index)
+    responses = (role_data or {}).get("responses") if config.get("responses") and config["source"] == "grid" else None
+    if responses and config.get("hybrid") and "poolSide" not in responses:
+        responses = {**responses, "poolSide": config["side"], "contextual": bool(config.get("contextual")),
+                     "banImpact": bool(config.get("banImpact"))}
+    prefix = state
+    if responses:
+        for i in range(start, next_index):
+            guesses = []
+            rotation_lines(opponent_view(prefix), catalog, enemy, home, role_data, [],
+                           responses=responses, forecast=guesses)
+            if not guesses:
+                break
+            prefix = {**prefix, "actions": [*prefix["actions"], {**order[i], "id": guesses[0]}]}
+    prefix = complete_draft(prefix, catalog, home, enemy, until=next_index)
     if len(prefix["actions"]) != next_index:
         return next_us, [], score
     slate = recommendation_candidates(state, prefix, catalog, home, enemy, order, next_index, matchup,
@@ -590,6 +678,63 @@ def score_options(state, catalog, home, enemy, current, matchup, scouting, polic
     def project(cid):
         return project_option(prefix, cid, catalog, home, enemy, matchup, baseline, future)
 
+    if config.get("rotation") and (responses or not config.get("responses")):
+        if responses and responses.get("contextual") and config.get("expanded"):
+            slate.rows = contextual_roots(slate.rows, shortlist_size, prefix, catalog, home, enemy,
+                                          role_data, responses)
+            shortlist_size = len(slate.rows)
+        roots = slate.rows[:shortlist_size]
+        allied_hybrid = bool(config.get("hybrid") and responses and responses["poolSide"] == config["side"])
+        use_composition = allied_hybrid and config.get("executionRanking", False)
+        use_packages = bool(config.get("rerank") and config.get("packages") and not config.get("banImpact"))
+        coaching = bool(allied_hybrid and config.get("phaseWeights"))
+        explore_packages = coaching and next_us["kind"] == "pick"
+        lines = rotation_lines(prefix, catalog, home, enemy, role_data, [r["id"] for r in roots],
+                               responses=responses, composition=use_composition, explore=True,
+                               packages=use_packages or explore_packages, strategic=coaching, advisory=coaching)
+        for row in roots:
+            if line := lines.get(row["id"]):
+                row["rotationPoints"] = line["points"]
+                if config.get("rerank") and "contextRank" in row and not config.get("banImpact"):
+                    weights = PHASE_WEIGHTS[next_us["phase"]] if config.get("phaseWeights") else UNIT
+                    forecast = context_bonus(row["contextRank"])
+                    demand = line.get("demand", 0.)
+                    row["contextPoints"] = round(forecast * weights[0], 3)
+                    row["phaseWeights"] = weights
+                    if "package" in line and use_packages:
+                        row["package"] = line["package"]
+                    row["rotationPoints"] = adjustment(forecast, demand, round(line["points"]-demand, 3),
+                                                        weights, row.get("package", {}).get("points", 0.))
+                    if coaching:
+                        attach_evidence(row, line, config.get("strategyMode", ""))
+                    if "packageMoves" in line and use_packages:
+                        original = line["moves"]
+                        line["moves"] = line["packageMoves"]
+                        line["alternatives"] = [original] + [moves for moves in line["alternatives"]
+                                                             if moves != line["moves"]]
+                if "banScenario" in line:
+                    row["banScenario"] = line["banScenario"]
+                row["rotationMoves"] = line["moves"]
+                row["rotationAlternatives"] = line["alternatives"]
+                if allied_hybrid:
+                    row["compositionPoints"] = line.get("compositionPoints", 0.)
+                    actions = [*prefix["actions"], {**next_us, "id": row["id"]}, *line["moves"]]
+                    simulated = {"actions": actions}
+                    row["executionRead"] = projected_read(team_picks(simulated, config["side"]),
+                                                          team_picks(simulated, other(config["side"])))
+                if "demand" in line:
+                    row["demandPoints"] = round(line["demand"] * row.get("phaseWeights", UNIT)[1], 3)
+                    target = config["team" if row["kind"] == "pick" else "opponent"].casefold()
+                    use_pools = config.get("playerPools", True) and responses.get("poolSide") in (None, config["side"])
+                    profiles = responses["pools"].get(target, []) if use_pools else []
+                    row["responseEvidence"] = {
+                        "usePools": use_pools,
+                        "slotCount": responses["slots"][next_index].get(row["id"], 0),
+                        "slotGames": sum(responses["slots"][next_index].values()),
+                        "poolGames": max((p.get(row["id"], 0) for p in profiles), default=None)}
+                row["rotationText"] = ("Provisional · " if next_index > start and line["moves"] else "") + " → ".join(
+                    f"{move['side'].title()} {move['kind']} {catalog.name(move['id'])}"
+                    for move in line["moves"])
     if projections_affect_rank(slate.policy, future[1]):
         _, shown = rank_recommendations(slate, catalog, project, shortlist_size=shortlist_size)
     else:
@@ -599,20 +744,11 @@ def score_options(state, catalog, home, enemy, current, matchup, scouting, polic
                                         shortlist_size=shortlist_size)
         shown = [rank_option(row, slate, project(row["id"])) for row in shown]
     for row in shown:
+        row["projectedBefore"] = prefix["actions"][start:]
         row["cardReasons"] = recommendation_reasons(row, scouting, home, enemy, config)
+        row["tagline"] = recommendation_tagline(row, scouting, home, enemy, config, catalog)
         row["summary"] = " ".join(entry["text"] for entry in row["cardReasons"])
     return next_us, shown, score
-
-
-def opponent_view(state):
-    config = state["config"]
-    return {
-        **state,
-        "config": {**config, "team": config["opponent"], "opponent": config["team"],
-                   "side": other(config["side"]), "comfort": [], "plannedPick": ""},
-        "games": [{**game, "side": other(game["side"]),
-                   "winner": "them" if game["winner"] == "us" else "us"} for game in state["games"]],
-    }
 
 
 def analyze(state, catalog, db_path, model=None, scouting_data=None, policies=None, role_data=None,
@@ -633,6 +769,14 @@ def analyze(state, catalog, db_path, model=None, scouting_data=None, policies=No
     theirs = team_picks(state, their_side)
     role_data = ({**(role_data or {}), "lane": (scouting_data or {}).get("lane", {})}
                  if role_data is not None and config["source"] == "grid" else {} if role_data is not None else None)
+    if role_data and role_data.get("responses"):
+        if not config.get("responses") or not (home["games"] or enemy["games"]):
+            role_data.pop("responses")
+        elif config.get("hybrid"):
+            # Pin this to map side before mirroring the state for opponent cards and forecasts.
+            role_data["responses"] = {**role_data["responses"], "poolSide": side,
+                                      "contextual": bool(config.get("contextual")),
+                                      "banImpact": bool(config.get("banImpact"))}
     ally_roles = RolePlans(catalog, role_data or {}, config["team"], config.get("patch", ""))
     enemy_roles = RolePlans(catalog, role_data or {}, config["opponent"], config.get("patch", ""))
     lanes = {side: ally_roles.tags(ours), their_side: enemy_roles.tags(theirs)}
@@ -678,6 +822,11 @@ def analyze(state, catalog, db_path, model=None, scouting_data=None, policies=No
         forecast = [{"id": row["id"], "count": counts[row["id"]], "games": total}
                     for row in sorted(choices, key=lambda c: (-counts[c["id"]], c["name"]))
                     if counts[row["id"]] > 0][:3]
+        if (role_data or {}).get("responses"):
+            guesses = []
+            rotation_lines(opponent, catalog, enemy, home, role_data, [],
+                           responses=role_data["responses"], forecast=guesses)
+            forecast = [{"id": cid, "count": counts[cid], "games": total} for cid in guesses]
     opponent_result = None
     if opponent_future is not None:
         try:
@@ -694,7 +843,12 @@ def analyze(state, catalog, db_path, model=None, scouting_data=None, policies=No
         their_plan = next(iter(enemy_roles.plans(theirs)), {})
         macro = analyze_macro(archive, ours, theirs, our_plan, their_plan, catalog, config["source"],
                               (config["team"], config["opponent"]))
-    return {"nextUs": next_us, "recommendations": options, "forecast": forecast,
+    previews(state, next_us, options, catalog, home, enemy, role_data, enemy_roles)
+    prediction = predictions(opponent, next_opponent, opponent_options, forecast, catalog, home, enemy,
+                             role_data) if next_opponent else None
+    return {"livePlans": live_plans(ours, theirs, ally_roles, enemy_roles, catalog), "prediction": prediction,
+            "nextUs": next_us, "recommendations": options, "forecast": forecast,
+            "responseModel": bool((role_data or {}).get("responses")),
             "nextOpponent": next_opponent, "opponentRecommendations": opponent_options, "draftScore": score,
             "lanes": lanes, "compPlans": {side: composition_profile(ours), their_side: composition_profile(theirs)},
             "macroStrategy": macro,
@@ -713,9 +867,7 @@ def report(state, analysis, catalog):
     recs = analysis["recommendations"]
     if not next_us:
         if macro := analysis.get("macroStrategy"):
-            headline = (macro.get("patterns") or {}).get("headline")
-            first = (headline + "." if headline else
-                     macro["wins"][0]["action"] if macro["wins"] else macro["composition"]["plan"])
+            first = macro["composition"]["plan"]
             return f"Draft complete. {first} Open Game plan for matchup notes and record the winner after the game."
         return "Draft complete. Review the lineups and record the winner to advance the series."
     if not recs:

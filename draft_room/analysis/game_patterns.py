@@ -19,23 +19,15 @@ LANE_GROUPS = (
      "tier_labels": ("same bot duos", "same bot carry matchup"), "scale": 500},
 )
 LANE_ACTIONS = {
-    ("Top", "advantage"): "Play around top. Path toward top for the first gank or cover, keep top-side vision, "
-                          "and turn the lead into void grubs, herald and the top outer turret.",
-    ("Top", "disadvantage"): "Protect top. Let {ours} give up waves under turret, ward the top-side river, "
-                             "and spend early tempo on the bot side instead.",
-    ("Top", "even"): "Top is even. The first jungler to show top usually decides it, so track their route "
-                     "before committing.",
-    ("Mid", "advantage"): "Win the mid/jungle 2v2. Take river priority, contest scuttle with mid, and look "
-                          "for invades on their side of the map.",
-    ("Mid", "disadvantage"): "Their mid/jungle wins the 2v2. Ward your river entrances, skip scuttle fights "
-                             "without mid priority, and path away from their jungler.",
-    ("Mid", "even"): "Mid/jungle is even. Whoever gets mid priority first moves into river, so sync the first "
-                     "push with your jungler's route.",
-    ("Bot", "advantage"): "Play around bot. Prioritize bot-side vision and the first dragon. Push for plates "
-                          "and let the support move after crashing the wave.",
-    ("Bot", "disadvantage"): "Protect the bot duo. Keep the jungler near bot for early cover, avoid 2v2 "
-                             "all-ins, and trade top-side objectives for dragon.",
-    ("Bot", "even"): "Bot is even. Win the first back timing and let jungle priority decide the first dragon.",
+    ("Top", "advantage"): "If top can build a crash, cover the push and check mid priority before entering top river.",
+    ("Top", "disadvantage"): "Ward for the bounce. If a dive is building, arrange cover or let {ours} back off.",
+    ("Top", "even"): "Track both junglers and the next wave before committing to a long trade.",
+    ("Mid", "advantage"): "If mid can push and jungle is in range, move together to establish river vision.",
+    ("Mid", "disadvantage"): "Ward river entrances and skip contested scuttles without mid priority.",
+    ("Mid", "even"): "Sync the first push with jungle pathing. Reset if the opposing support moves first.",
+    ("Bot", "advantage"): "If bot crashes safely, check mid push and enemy jungle before moving support to river.",
+    ("Bot", "disadvantage"): "Keep support available for the incoming wave. Call for cover only if a dive develops.",
+    ("Bot", "even"): "Use the first reset and nearby lane priority to decide whether to contest dragon.",
 }
 OBJECTIVE_SIDE = {"Top": "void grubs and herald", "Mid": "both river scuttles", "Bot": "the first dragon"}
 
@@ -87,7 +79,7 @@ def lane_stats(matches, group):
     for key in ("gold10", "gold15"):
         values = [sum(lane_value(row, part, key) for part in group["gold"]) for row, _ in matches
                   if all(lane_value(row, part, key) is not None for part in group["gold"])]
-        if values:
+        if len(values) >= MIN_GAMES:
             stats[key] = mean(values)
             stats[key + "Ahead"] = (sum(value > 0 for value in values), len(values))
     for key in ("kills", "deaths", "dive", "dived", "firstTurret"):
@@ -166,7 +158,7 @@ def lane_patterns(stats, base, lane):
 def champion_lane(pairs, role, champion, group):
     rows = [(row, enemy) for row, enemy in pairs if row["roles"][role] == champion]
     stats = lane_stats(rows, group)
-    return stats if stats.get("gold15") is not None and stats["games"] >= 5 else None
+    return stats if stats.get("gold15") is not None and stats["gold15Ahead"][1] >= 5 else None
 
 
 def lane_matchup(pairs, base, group, ours, theirs, catalog):
@@ -183,6 +175,8 @@ def lane_matchup(pairs, base, group, ours, theirs, catalog):
     card = {"lane": lane, "label": group["label"], "ours": names, "theirs": rival}
     if chosen:
         matches, label = chosen
+        if lane == "Mid" and label == group["tier_labels"][-1]:
+            group = {**group, "gold": ("Mid",), "scale": 350}
         stats = lane_stats(matches, group)
         card["scope"] = f"{len(matches)} games · {label}"
         card["source"] = "matchup"
@@ -190,7 +184,7 @@ def lane_matchup(pairs, base, group, ours, theirs, catalog):
             card["scope"] += f" ({len(tiers[0][0])} with {group['tier_labels'][0]})"
         example = max(matches, key=lambda entry: (entry[0]["day"], entry[0]["game"]))[0]
         card["example"] = {"game": example["game"], "team": example["team"], "opponent": example["opponent"],
-                           "day": example["day"], "patch": example["patch"], "changes": []}
+                           "day": example["day"], "patch": example["patch"], "matchScope": label, "changes": []}
     else:
         primary = group["tiers"][-1][0]
         solo = {**group, "gold": (primary,), "scale": 350 if primary == "Mid" else group["scale"]}
@@ -211,17 +205,30 @@ def lane_matchup(pairs, base, group, ours, theirs, catalog):
         if sparse:
             card["scope"] += f" · {len(sparse)} direct matchup game{'s' if len(sparse) != 1 else ''}"
         card["source"] = "champion"
+    if lane == "Mid" and group["gold"] == ("Mid",):
+        card.update(label="Mid lane", ours=catalog.name(ours["Mid"]), theirs=catalog.name(theirs["Mid"]))
     label, edge = verdict(stats, group["scale"])
     notes = lane_patterns(stats, base[lane], lane) if card["source"] == "matchup" else [
         f"Projected {signed(stats['gold15'])} gold at 15:00 from each champion's usual lane result"]
     card.update(verdict=label, edge=round(edge, 2), games=stats["games"], notes=notes,
                 action=LANE_ACTIONS[lane, "even" if label == "unknown" else label].format(
                     ours=catalog.name(ours.get(group["tiers"][-1][0]))))
+    if label == "unknown":
+        card["action"] = "Insufficient gold observations. Confirm the wave state before allocating resources."
+    elif card["source"] == "champion":
+        card["action"] = "Different opponents in these samples. Confirm the matchup before planning jungle cover."
+    elif lane == "Mid" and group["gold"] == ("Mid",):
+        card["action"] = "Mid-only evidence. Check both junglers and mid push before contesting river."
+    elif lane == "Bot" and len(tiers[0][0]) < MIN_GAMES:
+        card["action"] = "Support matchups vary. Check the actual duo's push before committing."
+        card["scope"] += " · combined gold with varying supports"
+    card["planEligible"] = (card["source"] == "matchup" and label != "unknown"
+                            and (lane == "Top" or len(tiers[0][0]) >= MIN_GAMES))
     if card["source"] == "matchup":
         card["wins"] = stats["wins"]
-        if "dive" in stats and stats["dive"][1] >= 2 and stats["dive"][0] >= .3 and label != "disadvantage":
+        if card["planEligible"] and "dive" in stats and stats["dive"][1] >= 2 and stats["dive"][0] >= .3 and label != "disadvantage":
             card["action"] += " This matchup often gets an early dive, so stack a wave before you commit."
-        if "dived" in stats and stats["dived"][1] >= 2 and stats["dived"][0] >= .3:
+        if card["planEligible"] and "dived" in stats and stats["dived"][1] >= 2 and stats["dived"][0] >= .3:
             card["action"] += " Expect an early dive: keep the wave near your turret when their jungler is missing."
     return card
 
@@ -229,8 +236,9 @@ def lane_matchup(pairs, base, group, ours, theirs, catalog):
 def jungle_summary(rows):
     lanes = Counter(row.get("firstLane") for row in rows if row.get("firstLane"))
     times = [row["firstLaneAt"] for row in rows if "firstLaneAt" in row]
-    styles = Counter("early" if row.get("firstLaneAt", 10 ** 4) <= EARLY_GANK else
-                     "farm" if row.get("firstLaneAt", 10 ** 4) > FARM_FIRST else "standard" for row in rows)
+    styles = Counter("unknown" if "firstLaneAt" not in row else
+                     "early" if row["firstLaneAt"] <= EARLY_GANK else
+                     "late" if row["firstLaneAt"] > FARM_FIRST else "standard" for row in rows)
     starts = Counter(row["start"] for row in rows if row.get("start"))
     invades = [row["invade"] for row in rows if "invade" in row]
     scuttles = Counter(row["scuttle"] for row in rows if row.get("scuttle"))
@@ -261,6 +269,18 @@ def scope_text(label, team, champion, games):
             "recent": f"{team} recent games, any champion · {games} games"}[label]
 
 
+def route_forecast(rows, league):
+    """Shrink small samples toward the archive, including undetected visits."""
+    counts = Counter(row.get("firstLane") for row in rows)
+    prior = league.get("lanes", {})
+    weight = 12 if league.get("games") else 0
+    scores = {lane: (counts[lane] + weight * prior.get(lane, 0) / max(1, league.get("games", 0)))
+              / (len(rows) + weight) for lane in ("Top", "Mid", "Bot")}
+    best, second = sorted(scores, key=scores.get, reverse=True)[:2]
+    confident = scores[best] >= .55 and scores[best] - scores[second] >= .15 and counts[best] >= 3
+    return best if confident else None, scores
+
+
 def jungle_card(pairs, base, team, champion, catalog, *, opposing):
     rows, label = scoped(pairs, team, lambda row: row["roles"]["Jungle"] == champion,
                          lambda row: row["profile"].get("jungle"))
@@ -271,14 +291,24 @@ def jungle_card(pairs, base, team, champion, catalog, *, opposing):
     games = summary["games"]
     evidence = []
     style, count = summary["styles"].most_common(1)[0]
-    league_share = (league.get("styles", {}).get(style, 0) / league["games"]) if league.get("games") else 0
-    style_text = {"early": "Early ganker", "standard": "Standard clear", "farm": "Farm-first"}[style]
-    evidence.append(f"{style_text}: first lane appearance {'by 3:00' if style == 'early' else 'after 5:00' if style == 'farm' else 'between 3:00 and 5:00'} "
-                    f"in {count}/{games} games (league {percent(league_share)})")
+    if count * 2 <= games:
+        style = "mixed"
+    style_text = {"early": "Early lane presence", "standard": "First visit at 3–5 min",
+                  "late": "Late lane presence", "mixed": "Mixed timings",
+                  "unknown": "Limited visit evidence"}[style]
+    for key, label_time in (("early", "By 3:00"), ("standard", "After 3:00 through 5:00"),
+                            ("late", "After 5:00"), ("unknown", "No visit detected by 10:00")):
+        if hits := summary["styles"][key]:
+            evidence.append(f"{label_time} in {hits}/{games} games")
+    first_lane, scores = route_forecast(rows, league)
     if summary["lanes"]:
         lane, hits = summary["lanes"].most_common(1)[0]
-        timing = f", median first appearance {clock(summary['firstAt'])}" if summary["firstAt"] else ""
+        times = [r["firstLaneAt"] for r in rows if r.get("firstLane") == lane and "firstLaneAt" in r]
+        timing = f", median first appearance {clock(median(times))}" if times else ""
         evidence.append(f"First lane visited: {lane} in {hits}/{games} games{timing}")
+        evidence.append("Adjusted first visit estimates · " + " · ".join(
+            f"{key} {percent(scores[key])}" for key in sorted(scores, key=scores.get, reverse=True))
+            + " · remainder covers undetected visits")
     if summary["starts"]:
         side, hits = summary["starts"].most_common(1)[0]
         if hits / games >= .6:
@@ -294,29 +324,18 @@ def jungle_card(pairs, base, team, champion, catalog, *, opposing):
         side, hits = summary["scuttles"].most_common(1)[0]
         if hits / games >= .6:
             evidence.append(f"Took the {side} scuttle first in {hits}/{games} games")
-    first_lane = summary["lanes"].most_common(1)[0][0] if summary["lanes"] else focus
+    title = f"Track their {name}: {style_text.lower()}" if opposing else f"Our {name} route: {style_text.lower()}"
     if opposing:
-        title = f"Track their {name}: {style_text.lower()}"
-        action = {
-            "early": f"Ward your river or jungle entrance before 3:00 and keep the {first_lane.lower()} wave safe "
-                     "until their jungler shows elsewhere.",
-            "standard": f"Expect a full clear and a first look at {first_lane.lower()} after 3:00. Time your "
-                        "lane trades before that window or after they show on the other side.",
-            "farm": "They usually farm until after 5:00. Our lanes can trade early, and our jungler can invade "
-                    "or contest the scuttle on the side they are not clearing.",
-        }[style]
+        action = (f"Watch {first_lane.lower()} first, but confirm the route before committing."
+                  if first_lane else "No clear first lane. Check the start and river wards before trading.")
+        if style == "early":
+            action += " Place defensive vision before 3:00."
         if summary["invade"] >= .3:
-            action += " Group for a possible level-1 invade and ward your buff entrances."
+            action += " Cover jungle entrances at level one."
     else:
-        title = f"Our {name} route: {style_text.lower()}"
-        action = {
-            "early": f"This pick usually shows in lane by 3:00, first at {first_lane.lower()}. Line it up "
-                     "with the lane you want to play around.",
-            "standard": f"This pick usually full clears, then looks at {first_lane.lower()}. Start on the side "
-                        "that ends your clear next to the lane you want to play around.",
-            "farm": "This pick usually farms through the early game. Lanes should play safe until the first "
-                    "item spike and the jungler should track the enemy jungler's route instead.",
-        }[style]
+        action = "Check wave positions and enemy start before choosing the first cover or gank."
+        if first_lane:
+            action += f" Consider {first_lane.lower()} only if the wave allows it."
     return {"title": title, "action": action, "evidence": evidence, "tone": "enemy" if opposing else "info",
             "scope": scope_text(label, team, name, games), "firstLane": first_lane,
             "start": summary["starts"].most_common(1)[0][0] if summary["starts"] else None}
@@ -364,7 +383,7 @@ def roam_card(pairs, base, team, support, bot, catalog, bot_verdict, *, opposing
     if gold:
         evidence.append(f"Bot lane at 10:00 in high-roam games: {signed(mean(gold))} gold over {len(gold)} games")
     tested = len(gold) >= 2
-    friendly = bot_verdict != "disadvantage" and (mean(gold) >= -250 if tested else bot_verdict == "advantage")
+    friendly = bot_verdict in ("even", "advantage") and (mean(gold) >= -250 if tested else bot_verdict == "advantage")
     scope = (f"{carry} + {name} · {len(rows)} games" if label == "duo"
              else f"All teams on {name} · {len(rows)} games")
     if friendly:
@@ -494,14 +513,11 @@ def objective_card(pairs, team, *, opposing):
     rate, label = max(priorities) if priorities else (0, "")
     who = "Their" if opposing else "Our"
     if rate >= .6:
-        title = f"{who} early priority: {label}"
-        action = (f"Expect setup for the {label}. Answer with a trade on the opposite side, or arrive first "
-                  "with lane priority." if opposing else
-                  f"We usually secure the {label}. Plan the first back around it.")
+        title = f"{who} frequent capture: {label}"
+        action = f"Check nearby wave priority and resets before contesting the {label}. Captures alone do not show intent."
     else:
-        title = f"{who} objective split"
-        action = ("They don't commit to one early objective. Track their jungler to read the first setup."
-                  if opposing else "No dominant early objective. Let the lane you play around decide the first setup.")
+        title = f"{who} objective results"
+        action = "Track nearby lane push and jungle position before choosing the first setup."
     return {"title": title, "action": action, "evidence": evidence, "scope": f"{team} · last {len(rows)} games",
             "tone": "enemy" if opposing else "info"}
 
@@ -519,36 +535,32 @@ def analyze_patterns(archive, our_plan, their_plan, catalog, teams):
     team, opponent = teams
     lanes = [lane_matchup(pairs, base, group, ours, theirs, catalog) for group in LANE_GROUPS]
     by_lane = {card["lane"]: card for card in lanes}
-    known = [card for card in lanes if card["verdict"] in ("advantage", "disadvantage", "even")]
+    known = [card for card in lanes if card.get("planEligible")]
     focus = max((card for card in known if card["verdict"] == "advantage"), key=lambda card: card["edge"],
                 default=None)
     weak = min((card for card in known if card["verdict"] == "disadvantage"), key=lambda card: card["edge"],
                default=None)
     plan, counter, vision = [], [], []
     if focus:
-        plan.append({"title": f"Win condition: play around {focus['label'].lower()}", "tone": "gain",
+        plan.append({"title": f"Possible focus: play around {focus['label'].lower()}", "tone": "gain",
                      "action": focus["action"], "evidence": focus["notes"][:2],
                      "scope": f"{focus['ours']} vs {focus['theirs']} · {focus['scope']}"})
     if weak:
         plan.append({"title": f"Protect {weak['label'].lower()}", "tone": "risk", "action": weak["action"],
                      "evidence": weak["notes"][:2], "scope": f"{weak['ours']} vs {weak['theirs']} · {weak['scope']}"})
-        counter.append({"title": f"Their strongest lane: {weak['label'].lower()}", "tone": "enemy",
-                        "action": f"Expect them to play through {weak['lane'].lower()} and {OBJECTIVE_SIDE[weak['lane']]}. "
-                                  "Trade on the opposite side instead of contesting every early setup.",
+        counter.append({"title": f"Potential pressure: {weak['label'].lower()}", "tone": "enemy",
+                        "action": f"If they commit to {weak['lane'].lower()}, check {OBJECTIVE_SIDE[weak['lane']]}. "
+                                  "Trade across the map only with nearby priority.",
                         "evidence": weak["notes"][:2], "scope": weak["scope"]})
     our_jungle = jungle_card(pairs, base, team, ours["Jungle"], catalog, opposing=False)
     their_jungle = jungle_card(pairs, base, opponent, theirs["Jungle"], catalog, opposing=True)
     if our_jungle:
-        if focus and their_jungle and their_jungle["firstLane"] != focus["lane"]:
-            our_jungle["action"] += (f" Their jungler usually looks at {their_jungle['firstLane'].lower()} first, "
-                                     f"so the first move toward {focus['lane'].lower()} should meet less resistance.")
-        elif focus and their_jungle:
-            our_jungle["action"] += (f" Their jungler also looks at {focus['lane'].lower()} first. Arrive together "
-                                     "or counter-gank instead of walking in alone.")
+        if focus and their_jungle and their_jungle["firstLane"] == focus["lane"]:
+            our_jungle["action"] += " Both sides may meet there. Check lane priority before contesting."
         plan.append(our_jungle)
     if their_jungle:
         counter.append(their_jungle)
-    bot_verdict = by_lane["Bot"]["verdict"]
+    bot_verdict = by_lane["Bot"]["verdict"] if by_lane["Bot"].get("planEligible") else "unknown"
     if card := roam_card(pairs, base, team, ours["Support"], ours["Bot"], catalog, bot_verdict, opposing=False):
         plan.append(card)
     if card := roam_card(pairs, base, opponent, theirs["Support"], theirs["Bot"], catalog, bot_verdict,
@@ -561,7 +573,7 @@ def analyze_patterns(archive, our_plan, their_plan, catalog, teams):
     if card := objective_card(pairs, team, opposing=False):
         vision.append(card)
     lean = max(known, key=lambda card: card["edge"], default=None)
-    headline = (f"Play around {focus['label'].lower()}: {focus['ours']} vs {focus['theirs']}" if focus else
+    headline = (f"Consider playing around {focus['label'].lower()}: {focus['ours']} vs {focus['theirs']}" if focus else
                 f"Protect {weak['label'].lower()}: {weak['ours']} vs {weak['theirs']}" if weak else
                 f"Lean on {lean['label'].lower()}: {lean['ours']} vs {lean['theirs']} has a slight edge"
                 if lean and lean["edge"] >= .5 else None)

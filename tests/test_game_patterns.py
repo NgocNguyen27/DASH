@@ -69,19 +69,21 @@ class GamePatternTest(unittest.TestCase):
         top, mid, bot = result["lanes"]
         self.assertEqual((top["verdict"], top["source"]), ("advantage", "matchup"))
         self.assertIn("same top matchup and junglers", top["scope"])
+        self.assertEqual(top["example"]["matchScope"], "same top matchup and junglers")
+        self.assertEqual(bot["example"]["matchScope"], "same bot duos")
         self.assertEqual(mid["verdict"], "even")
         self.assertEqual(bot["verdict"], "disadvantage")
         self.assertIn("same bot duos", bot["scope"])
-        self.assertTrue(result["headline"].startswith("Play around top lane"))
+        self.assertTrue(result["headline"].startswith("Consider playing around top lane"))
         titles = [card["title"] for card in result["plan"]]
-        self.assertIn("Win condition: play around top lane", titles)
+        self.assertIn("Possible focus: play around top lane", titles)
         self.assertIn("Protect bot duo", titles)
         self.assertIn("Keep Lulu with Jinx", titles)
         enemy = next(card for card in result["counter"] if card["title"].startswith("Track their"))
-        self.assertEqual(enemy["title"], "Track their Sejuani: early ganker")
+        self.assertEqual(enemy["title"], "Track their Sejuani: early lane presence")
         self.assertEqual(enemy["scope"], "Rival team on Sejuani · 4 games")
         self.assertIn("First lane visited: Bot in 4/4 games, median first appearance 2:30", enemy["evidence"])
-        self.assertTrue(any(card["title"].startswith("Their strongest lane: bot") for card in result["counter"]))
+        self.assertTrue(any(card["title"].startswith("Potential pressure: bot") for card in result["counter"]))
 
     def test_champion_lane_profiles_fill_in_without_direct_matchups(self):
         archive = []

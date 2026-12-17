@@ -14,7 +14,11 @@ ACTIONS = [(phase + 1, kind, order) for phase, (kind, sides) in enumerate(PHASES
 def default_state():
     return {"config": {"team": "Cloud9 Kia", "opponent": "FlyQuest", "side": "blue",
                        "first": "blue", "format": 3, "fearless": True, "source": "demo",
-                       "comfort": [], "disabled": [], "rules": "manual", "patch": "", "plannedPick": ""},
+                       "comfort": [], "disabled": [], "rules": "manual", "patch": "", "plannedPick": "",
+                       "rotation": True, "responses": True, "playerPools": True, "hybrid": True,
+                       "executionRanking": False, "contextual": True, "banImpact": False,
+                       "expanded": True, "rerank": True, "phaseWeights": True, "packages": False,
+                       "strategyMode": ""},
             "actions": [], "games": [], "choice": None}
 
 
@@ -126,8 +130,27 @@ def _clean_config(raw, catalog):
     value = raw.get("format", 3)
     if value not in (1, 3, 5):
         raise ValueError("Choose best of 1, 3, or 5.")
-    config.update(format=value, fearless=raw.get("fearless", True) is True,
+    # Restore explicit rankings, including saves predating the expanded shortlist.
+    config.update(format=value, rotation=raw.get("rotation", True) is True, fearless=raw.get("fearless", True) is True,
                   source="grid" if raw.get("source") == "grid" else "demo")
+    config["responses"] = config["rotation"] and raw.get("responses", "rotation" not in raw) is True
+    config["playerPools"] = raw.get("playerPools", True) is True
+    config["hybrid"] = (config["responses"] and config["playerPools"]
+                        and raw.get("hybrid", "rotation" not in raw and "responses" not in raw) is True)
+    config["executionRanking"] = config["hybrid"] and raw.get("executionRanking") is True
+    unconfigured = not any(key in raw for key in ("rotation", "responses", "hybrid", "playerPools"))
+    config["contextual"] = (config["hybrid"] and not config["executionRanking"]
+                            and raw.get("contextual", unconfigured) is True)
+    config["banImpact"] = config["contextual"] and raw.get("banImpact") is True
+    fresh = unconfigured and not any(k in raw for k in ("contextual", "expanded", "rerank"))
+    config["expanded"] = config["contextual"] and not config["banImpact"] and raw.get("expanded", fresh) is True
+    config["rerank"] = config["expanded"] and raw.get("rerank", fresh) is True
+    config["phaseWeights"] = config["rerank"] and raw.get("phaseWeights", fresh) is True
+    config["packages"] = config["rerank"] and raw.get("packages") is True
+    mode = raw.get("strategyMode")
+    if (config["phaseWeights"] and not config["packages"]
+            and mode in ("trade", "lane", "proficiency", "resources", "all")):
+        config["strategyMode"] = mode
     # Saved drafts from before LCS mode used manual side and draft order.
     rules, patch = raw.get("rules", "manual"), raw.get("patch", "")
     if rules not in ("manual", "lcs"):

@@ -52,7 +52,7 @@ function renderSlots(side, kind) {
         + escapeHtml(label) + '</span><span class="lane-tag" title="' + escapeHtml(lane?.detail || laneText)
         + '">' + laneBadge + '</span></span>' : "";
       return '<div class="slot' + (move?.id ? " filled" : "") + (current ? " current" : "")
-        + '"' + (current ? ' aria-current="step"' : '')
+        + '" data-turn="' + index + '"' + (current ? ' aria-current="step"' : '')
         + ' title="' + escapeHtml(lane ? label + " · " + laneText + " · " + lane.detail : label)
         + '" aria-label="' + escapeHtml(lane ? label + " · " + laneText : label) + '">' + face + caption + "</div>";
     }).join("");

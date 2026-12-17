@@ -35,6 +35,217 @@ The app fetches Riot's Data Dragon catalog and uses Riot's CDN for champion icon
 
 The 6/6/4/4 pro snake sequence follows first draft position independently of map side. The LCS ruleset starts with manual Game 1 settings because Game 1 rights depend on the event stage. The patch presets block Shyvana on her 26.6 rework patch and Locke through his 26.13 release patch. Pick the competitive patch announced for your event. [LCS rulebook §§2.6–2.7](https://static.wikia.nocookie.net/lolesports_gamepedia_en/images/2/22/LCS_2026_Rulebook.pdf/revision/latest?cb=20260113065351#page=12) · [Riot Data Dragon](https://developer.riotgames.com/docs/lol#data-dragon) · [Patch 26.6](https://www.leagueoflegends.com/en-us/news/game-updates/league-of-legends-patch-26-6-notes/) · [Patch 26.13](https://www.leagueoflegends.com/en-us/news/game-updates/league-of-legends-patch-26-13-notes/)
 
+## Multi-turn ranking
+
+### Live draft tools
+
+The center of the board shows each team's plan after its second pick. **Composition** expands the setup, fallback, opposing threat and execution risks. These reads use locked picks. **Branches** lets you inspect a ranked action and switch between continuations searched for it. Highlighted moves differ from the main line. **Compare** shows two choices, their first opposing response and projected plans. During bans it also shows the cost to our pools and possible same-role replacements. Exploration never records a move or changes the ranking mode.
+
+**Player pools** uses the latest observed complete lineup and up to 45 appearances per player across teams. Names and inferred roles come from the GRID response snapshot. Rebuild older snapshots with the command below to populate them. **Available only** filters out unavailable champions, including Fearless locks. The opponent forecast separates the team's sample from GRID-wide slot counts and sequences after the preceding move. These counts are descriptive. Assumed moves appear above future predictions.
+
+**Phase weights + package exploration** is the default. Why? shows the recommended pair and supporting evidence when available. Branches previews the pick sequence. Neither the package nor the four advisory signals adds points by default. Without GRID response data the app falls back to Original. The ranking selector keeps phase weights and the six experiments described below. Saved drafts using retired rankings switch to phase weights and keep their actions. The card shows a possible line by map side and **Why?** shows the signed adjustment. If the opponent acts before the suggested slot, the line assumes the existing projected prefix. Draft Edge still uses its own full-draft projection.
+
+The search removes each candidate from the legal pool, respects prior Fearless locks and checks feasible role assignments. From a ban it continues through remaining bans and the next two pick rotations. From a pick it searches through our reply or the phase boundary. It branches over up to two choices at the first follow-up and pick slots, then favors strong opposing replies. Team history, patch usage, composition gaps, pairings and denial costs are heuristics. A missing continuation contributes zero. Scores are centered within the shortlist and capped at ±0.35 points. The simulated branches carry no calibrated probabilities.
+
+Run the paired comparison and scouting check from the project root.
+
+```powershell
+python -m draft_room.backtests.rotation ..\stl-hackathon-2026-grid-starter --workers 8
+python -m review.scout_check
+```
+
+The January 24–October 13, 2026 replay used saved production weights for both arms and the same 421 drafts. Top-three agreement rose from 19.33% to 19.62% on 4,210 picks and from 9.69% to 9.83% on 4,210 bans. Series-bootstrap 95% intervals for the changes were −0.10 to +0.67 and −0.07 to +0.33 percentage points. Top-one fell from 8.88% to 8.76% for picks and 3.56% to 3.42% for bans. This period has been used in prior development. The results are exploratory. See `.draft-room/rotation-backtest.json` for phase results and ranking gaps.
+
+## Historical opponent responses
+
+**Hybrid** uses draft history and the latest observed player pools to rank our choices. Picks consider our players' experience and bans consider the opposing lineup's experience. Opponent forecasts and simulated opponent turns use history without individual pools. The split follows the team across selection order and map-side changes.
+
+If GRID is unavailable, the snapshot is missing or mismatched, or the source is demo, the history modes use **Original** on both sides and show a notice. The saved preference remains intact. With history but no recorded lineup for a team, the model can still use sequence evidence.
+
+Run these commands in order from the project root after importing GRID. The first builds the local live snapshot. Restart the app to load it. The other two regenerate all baseline prefixes and compare all six modes.
+
+```powershell
+python -m draft_room.grid.responses ..\stl-hackathon-2026-grid-starter
+python -m draft_room.backtests.rotation ..\stl-hackathon-2026-grid-starter --workers 8
+python -m draft_room.backtests.responses ..\stl-hackathon-2026-grid-starter --workers 8
+python -m draft_room.backtests.composition_scout
+```
+
+The model counts champions by slot, phase and patch within the latest 160 usable drafts. It also counts the action immediately following the previous champion at that slot across available history. The optional player term uses the strongest individual champion frequency among the last known five, adding 12 games to the denominator and retaining up to 45 appearances per player across transfers. Picks use the acting team, bans the targeted team. Public appearances cannot establish scrim readiness or confirm starters. The coefficients are heuristic. The browser displays a forecast separately from strategic cards because popular actions may be poor fits.
+
+Multi-turn branches use those scores for legal continuations and weight the two opponent replies by relative demand. The root adjustment is centered within the shortlist and capped at ±0.45 in addition to the ±0.35 continuation adjustment. **Why?** separates these contributions. Individual IDs stay out of the served snapshot.
+
+### Full replay results
+
+All 8,420 decisions from 421 games in 182 series were rescored with fixed production weights. The response replay releases a series only after its last day and reconstructs player profiles without the evaluated game's lineup. The response snapshot used in the live app is separate. The top-three figures below show agreement with recorded decisions. Replies count only changes of acting side, covering 2,947 picks and 3,368 bans. The older forecast baselines use recent team frequency and the prior search's branch ordering respectively. The strategic columns compare the actual rankers.
+
+| Mode | Pick replies | Ban replies | Pick recommendations | Ban recommendations |
+|---|---:|---:|---:|---:|
+| Original | 10.79% | 15.65% | 19.33% | 9.69% |
+| Multi-turn | 15.41% | 15.68% | 19.62% | 9.83% |
+| Draft history | 28.84% | 33.05% | 25.68% | 17.20% |
+| Draft history and player pools | 28.30% | 31.80% | 26.18% | 17.39% |
+| Hybrid | 28.84% | 33.05% | 26.22% | 17.51% |
+| Hybrid + composition and execution | 28.84% | 33.05% | 25.94% | 17.46% |
+
+Adding player pools to history changed reply accuracy by −0.54 points for picks and −1.25 for bans. Series-bootstrap 95% intervals were −1.43 to +0.27 and −2.20 to −0.34 points. Its incremental recommendation changes were +0.50 and +0.19 points, both intervals crossing zero. Replacing only the continuation search without the root adjustment reached 19.52% for picks and 9.60% for bans. Most of the agreement improvement came from reranking the current action.
+
+The full report in `.draft-room/composition-backtest.json` includes top-one, top-three, reciprocal rank, phase breakdowns, close-game ranking gaps and paired intervals. The top-level groups are ranking for strategic cards, forecast for every slot, and replies for opposing turns. The history key includes individual pools and sequence omits them. This evaluation period has been used previously. No win-rate benefit is established.
+
+### Contextual ranking and experimental ban impact
+
+The historical Stage 1 baseline adds contextual evidence to Hybrid at the current slot and during rotation search. It uses the last 160 released drafts, rewarding same-team examples, overlapping allied and opposing picks, the previous two actions at the root and recent observations. Role availability averages feasible assignments weighted by the role model. Earlier bans in the current series follow the acting team across side changes. Player pools retain Hybrid's actor-side restriction. Rebuild the GRID response snapshot after updating to include team and sequence context. An older snapshot still supports the existing Hybrid features.
+
+Stages 1 + 2 adds a bounded ban adjustment after search. It evaluates leaving a threat available versus removing it, pairing each opposing pick with an available allied answer. It scans all feasible picks per side, considers the top three alternatives plus the best feasible same-role replacement, and discounts lower-demand threats. Losing access to our own priority or comfort pick costs more when we have pick priority. The paired scenarios hold current locks fixed and score one pick apiece. The normal rotation search handles intervening bans. The Why? panel reports the paired scenario when supported. The gap is a heuristic, with no causal interpretation.
+
+To reproduce from the same database and original rotation prefixes, run
+
+```powershell
+python -m draft_room.grid.responses ..\stl-hackathon-2026-grid-starter
+python -m draft_room.backtests.contextual ..\stl-hackathon-2026-grid-starter --workers 10
+python -m draft_room.backtests.context_report
+```
+
+The replay saves per-decision ranks to `.draft-room/context-rows.json` and the report to `.draft-room/context-backtest.json`. It uses earlier completed series for the historical snapshot and aligns previous games' map sides to the team under evaluation. The original 12 candidates remain fixed. The extended coverage diagnostic appends up to eight unique context forecasts without reranking. Log loss and top-one calibration error use a fixed softmax scale of three with 2% uniform mass across legal champions. The UI does not show those as probabilities. Paired intervals resample whole series 2,000 times.
+
+#### Corrected contextual replay results
+
+The full replay covers 8,420 decisions in 421 games from 182 series. All Original and Hybrid top-one, top-three and reciprocal-rank baselines matched the previous composition replay. Each percentage below measures how often the recorded action appeared in the top three. The Original reply baseline uses recent team frequency. Reply metrics only include changes of acting side.
+
+| Metric | Original | Hybrid | Context | Context + ban impact |
+|---|---:|---:|---:|---:|
+| Pick recommendations | 19.33% | 26.22% | 27.08% | 27.08% |
+| Ban recommendations | 9.69% | 17.51% | 19.05% | 18.81% |
+| First bans | 8.87% | 20.39% | 21.58% | 21.38% |
+| Second bans | 10.93% | 13.18% | 15.26% | 14.96% |
+| Pick replies | 10.79% | 28.84% | 33.36% | 33.36% |
+| Ban replies | 15.65% | 33.05% | 37.14% | 37.14% |
+| Second ban replies | 10.77% | 22.64% | 26.37% | 26.37% |
+
+Of 1,684 second-phase bans, Context matched 257, Hybrid 222 and the combined model 252. Relative to Hybrid, Context gained 2.08 percentage points (paired 95% interval +1.27 to +2.90) and the combined model gained 1.78 (+0.98 to +2.61). Ban impact alone added eight matches and lost thirteen compared with Context (−0.30 points, interval −0.88 to +0.24). Context beat Hybrid in all three chronological thirds of this previously used evaluation period. These results measure recorded choices and do not establish a win-rate improvement.
+
+Second-phase shortlist coverage rose from 31.12% to 70.25% in the hypothetical 20-candidate union. This is a candidate retrieval diagnostic only. The contextual forecast improved log loss, but top-one calibration error increased on second-ban replies from 0.007 to 0.078 under the fixed score conversion. Keep the forecasts ordinal. Ban impact remains available for historical replay.
+
+### Expanded shortlist ranking
+
+The **Stage 1 + expanded shortlist** baseline retains the original 12 candidates and appends up to eight other champions from the top 20 contextual forecasts in forecast order. Only candidates that passed the live strategic and role eligibility rules qualify. The search uses the projected prefix if other actions must happen first. Both teams use the history-only forecast for retrieval. Stage 1 keeps its normal player evidence when scoring our options.
+
+**Expanded shortlist + reranking** gives feasible candidates a bonus that tapers from 0.85 points at forecast rank 1 to zero outside the top 20. The bonus is proportional to log(21 / rank), with a fixed scale chosen before replay. Why? identifies the forecast rank and additions. The expansion-only mode remains available. The replay includes a separate reranking control with the original 12 candidates.
+
+```powershell
+python -m draft_room.backtests.rotation ..\stl-hackathon-2026-grid-starter --expanded --workers 9
+python -m draft_room.backtests.expanded ..\stl-hackathon-2026-grid-starter --workers 9
+python -m draft_room.backtests.expanded_report
+```
+
+The first command rebuilds eligible candidates and their base scores using historical scouting. The second replays the same decisions under each mode. The last writes `.draft-room/expanded-backtest.json` with top-one, top-three, reciprocal rank within three, shortlist coverage, paired intervals and chronological splits. Winner-minus-loser gaps use a common top-12 scale, so ranks beyond 12 receive zero credit.
+
+#### Expanded replay results
+
+The same 8,420 decisions from 421 games and 182 series reproduced every recorded action rank from the Original, Hybrid and Stage 1 runs. Top-three agreement with the recorded decisions was:
+
+| Decision | Original | Hybrid | Stage 1 | Rerank 12 only | Expand only | Expand and rerank |
+|---|---:|---:|---:|---:|---:|---:|
+| Bans | 9.69% | 17.51% | 19.05% | 22.07% | 23.44% | 32.68% |
+| Picks | 19.33% | 26.22% | 27.08% | 27.96% | 30.59% | 34.82% |
+| First bans | 8.87% | 20.39% | 21.58% | 24.15% | 27.79% | 39.75% |
+| First picks | 15.36% | 23.48% | 24.31% | 25.34% | 29.69% | 36.58% |
+| Second bans | 10.93% | 13.18% | 15.26% | 18.94% | 16.92% | 22.09% |
+| Second picks | 25.30% | 30.34% | 31.24% | 31.89% | 31.95% | 32.19% |
+
+The second-ban shortlist included 1,186 recorded choices out of 1,684 (70.43%), up from 524 (31.12%). With both changes, 372 reached the top three, including 100 newly retrieved champions. Relative to Stage 1, 157 decisions gained a match and 42 lost one. The gain was 6.83 percentage points (paired 95% interval +5.21 to +8.43). Adding retrieval to reranking alone gained 3.15 points (+1.76 to +4.56). Against Stage 1, the combined mode improved in all three chronological thirds.
+
+Forecast rank is a strong signal for reproducing historical choices. This period has been used in earlier evaluations. The close-game winner-minus-loser gaps decreased overall for picks and bans compared with Stage 1, so the replay does not establish better match outcomes.
+
+### Phase weights and pick packages
+
+The Pick packages experiment applies the package bonus to phase-weighted recommendations. The default uses that search for exploration only. Why? explains the scoring multipliers, and Branches shows the package preview when another allied pick remains in this phase.
+
+| Phase | Forecast | Demand | Continuation |
+|---|---:|---:|---:|
+| First bans | 2.5 | 1.5 | 1 |
+| First picks | 1.5 | 1.5 | 1.5 |
+| Second bans | 3 | 1.5 | 1 |
+| Second picks | 1 | 1 | 1 |
+
+For each phase, a 72-point grid search maximizes top-three agreement plus 0.35 times reciprocal rank within three, penalized by 0.001 times squared distance from unit multipliers. Validation used 108 series and 6,180 decisions starting 2025-08-10. Series ending on or after 2026-01-24 were excluded. The selected multipliers are frozen in `draft_room/analysis/phase_weights.py`.
+
+Package search considers the next allied pick in the same phase. It checks up to eight feasible partners per first pick using draft history in both orders, pairing evidence and composition fit. On consecutive picks it compares the two orders when both appear in search. Across an opponent turn, it considers partners available after the simulated reply and counts how often the first champion disappears in other simulated lines. It refreshes downstream moves after changing partners. The adjustment is capped at ±0.32 points. Opponent responses can invalidate a planned partner. The board recalculates after each actual move.
+
+To reproduce, build the expanded holdout prefixes above, run the validation commands, verify the selected multipliers against the frozen table and run the holdout replay and report.
+
+```powershell
+python -m draft_room.backtests.rotation ..\stl-hackathon-2026-grid-starter --validation --workers 8
+python -m draft_room.backtests.phase_validation ..\stl-hackathon-2026-grid-starter --workers 8
+python -m draft_room.backtests.tune_phases
+python -m draft_room.backtests.phase_features ..\stl-hackathon-2026-grid-starter --workers 8
+python -m draft_room.backtests.phase_report
+```
+
+The summary in `.draft-room/phase-package-backtest.json` separates individual actions and two-champion recommendations. All four baseline ranks matched the prior replay on every decision in 421 games across 182 series.
+
+| Top-three agreement | Expanded | Phase weights | Packages | Both |
+|---|---:|---:|---:|---:|
+| Bans | 32.68% | 36.01% | 32.68% | 36.01% |
+| Picks | 34.82% | 35.80% | 34.77% | 35.75% |
+| Second bans | 22.09% | 25.53% | 22.09% | 25.53% |
+| Adjacent picks in order | 7.60% | 7.76% | 10.06% | 10.21% |
+| Picks across replies in order | 3.88% | 3.96% | 4.59% | 4.67% |
+
+Ordered agreement counts the exact first and next allied champion in any of the first three suggested lines. Unordered agreement also accepts the reverse. The evaluator looks up the second champion only after generating the features. The gains were clearest for consecutive picks. The change across replies had a paired 95% interval of −0.15 to +1.70 percentage points versus expanded. Historical agreement cannot establish better match outcomes. The close-game ranking gap for bans decreased from 0.0204 to 0.0129 with phase weights. This comparison period has been used in earlier experiments.
+
+### Response risk, late picks, player proficiency and Fearless resources
+
+Why? separates strategic considerations from the score breakdown. It shows available evidence for response risk, late-pick matchups, player proficiency and flexibility, and Fearless pool depth. Settings → Draft ranking lets you score one of these signals, all four together, or pick packages. Each experiment starts from phase weights. Only the selected factors move into the score breakdown.
+
+Why? also shows five read-only assessments when the phase-weighted search has enough evidence. These stay advisory in every scoring experiment.
+
+- **Ban or leave open** compares the next pick on each side, including a possible pivot to another role. It skips intervening bans and assumes the opponent takes the threat if available.
+- **Player pool pressure** counts observed champions still feasible for the inferred opponent role. It excludes unavailable picks, including previous Fearless locks. The player may have unobserved options.
+- **Historical draft patterns** uses up to 160 released drafts. It reports same-slot observations for our team, the exact preceding two actions, or at least two matching picks on corresponding sides. Samples can overlap and include games where the champion was unavailable. Earlier series bans follow our team across side swaps.
+- **Composition after this pick** compares champion capabilities, the game plan and execution difficulty immediately before and after the pick. The separate projected line includes simulated continuations.
+- **Role flexibility** counts feasible assignments and identifies earlier picks whose remaining roles narrow. A new flex can preserve the total count while ruling out an earlier assignment.
+
+Run `python -m draft_room.backtests.advisory ..\stl-hackathon-2026-grid-starter --workers 8` to compare ordered candidate IDs and scores with these five reads disabled and enabled. The four existing signals and package exploration stay enabled on both sides. The replay writes `.draft-room/advisory-backtest.json`.
+
+- Response risk compares demand-weighted expected utility with the worst evaluated reply. The bounded tree uses up to two replies per pick and first counter-ban, includes composition at the horizon and chooses allied responses with a 65/35 expected-to-worst blend. Only the residual versus the previous rotation estimate affects rank. Branches labels the adverse line. Utility is a heuristic, and the search can miss stronger moves.
+- Late picks evaluate Top, Mid and Bot using at least three prior matchup observations and shrink lane-gold differences toward zero. A revealed opponent must hold that role in all feasible assignments. Otherwise, a possible adverse response reduces blind-pick value. The penalty increases if another allied pick after an opposing turn can preserve the counterpick.
+- Player proficiency estimates role assignments from the latest complete historical lineup. It uses up to 45 appearances per player across teams, emphasizes the last 12, and shrinks champion performance toward the player's own record. Multiple feasible players with at least two appearances provide flex evidence. It cannot measure scrim performance or isolate player skill from team strength.
+- Fearless resources estimates how removing a champion affects each side's observed backups at the inferred role. It compares subsequent options through the expected remaining games, assuming evenly matched teams. Current bans expire. Picks remove options from both teams. The score is inactive in standard drafts and when no future games remain.
+
+Rebuild the response snapshot and run the full replay from the expanded holdout prefixes with
+
+```powershell
+python -m draft_room.grid.responses ..\stl-hackathon-2026-grid-starter
+python -m draft_room.backtests.strategy_features ..\stl-hackathon-2026-grid-starter --workers 8
+python -m draft_room.backtests.strategy_report
+```
+
+The report in `.draft-room/strategy-layers-backtest.json` covers 8,420 decisions in 421 games and 182 series. Player histories and lane samples use only earlier completed series. Every previous rank matched the prior seven-mode replay. These percentages measure top-three agreement with recorded decisions.
+
+| Phase-weighted mode | All picks | All bans | Second bans | Late picks |
+|---|---:|---:|---:|---:|
+| Default | 35.80% | 36.01% | 25.53% | 32.19% |
+| Response risk | 35.68% | 36.08% | 25.71% | 31.95% |
+| Late-pick safety | 35.82% | 36.01% | 25.53% | 32.24% |
+| Player proficiency | 35.56% | 35.96% | 25.65% | 32.60% |
+| Fearless resources | 35.99% | 36.01% | 25.53% | 32.42% |
+| All four | 35.56% | 35.96% | 25.59% | 32.30% |
+
+Keeping phase ranks fixed and optimizing only the preview increased consecutive ordered pairs from 98 to 127 of 1,263 (+2.30 points, paired 95% interval +1.16 to +3.49). Across opposing replies, exact pairs increased from 50 to 57 of 1,263 (−0.32 to +1.37 points for the change). The four new ranking signals together changed pick agreement by −0.24 points and ban agreement by −0.05 points. Both paired intervals included zero. This repeated evaluation period provides no evidence of a win-rate benefit.
+
+### Composition and execution
+
+Why? includes advisory composition and execution reads. The historical Hybrid + composition and execution experiment also scores the plan when choosing allied continuations and ordering our shortlist. Opponent forecasts, legal choices, Draft Edge and the GRID fallback stay unchanged. The displayed continuation is one example. The adjustment averages over simulated replies and can differ from the example.
+
+At the end of each search line the evaluator compares both sides. It checks for distinct initiators and follow-up, carry protection against dive, siege, side pressure with mid clear, damage into frontlines, conflicting farm needs and champions asked to both engage and peel. The three largest strengths and risks on each side contribute to the difference. The smaller team's pick count sets its multiplier (0, 0.10, 0.22, 0.45, 0.75 or 1). Allied branches add 0.4 times the difference to continuation utility for selection. The final adjustment uses 0.14 times the difference relative to the shortlist mean, capped at ±0.18 points. These are hand-set kit heuristics. Builds, actual player mechanics and practice history are unknown.
+
+After lock the scout names the primary plan, champions responsible, the opponent's likely plan, a counter and a fallback. Execution risk reflects the number of coordination checks, including the extra timing dependency for dives and side pressure. Lower means zero flagged checks, moderate means one and high means at least two. These estimates are separate from measured lane and pathing tendencies.
+
+On the 421-game replay, the new ranker gained 25 recorded top-three picks and lost 37 versus Hybrid. Bans gained two and lost four. The paired 95% intervals for the changes were −0.61 to +0.05 percentage points for picks and −0.17 to +0.05 for bans. Late picks fell from 30.34% to 29.45% (−1.66 to −0.06 points). The close-game winner-minus-loser ranking gaps showed no clear improvement. Composition scoring remains optional.
+
+The separate macro archive yielded 844 plans across 422 games. The kit score favored the winner in 190 of 385 non-tied games (49.35%, series-bootstrap interval 44.74%–54.19%). This unadjusted diagnostic checks score direction, not whether following a plan would change an outcome. See `.draft-room/composition-scout.json`.
+
 ## Draft edge and option swings
 
 For two teams in the local GRID model, the board's 100-point draft edge shows the estimated advantage from picks and bans with team, roster and side strength set equal. It combines composition, known pairings, team familiarity and target bans with observed champion and patch performance and player–champion familiarity. The model learns each factor's weight from earlier GRID game outcomes. Demo and unsupported matchups use the original composition and scouting heuristic.
@@ -63,10 +274,30 @@ Under Full Fearless, picking a champion makes it unavailable to both teams in ev
 
 For picks, **Later pick effect** names opponent champions that appear in the projected drafts after this slot and that the candidate clearly counters in its lane. Counter strength runs from 0 to 1. Head-to-head records need at least eight games and start counting at a z-score of 1.5, reaching full strength at 3. Lane gold needs at least five games and counts from a shrunk lead of +150 gold near 15 minutes, reaching full strength at +350. When both sources are clear they must agree. Each champion contributes its pick chance × strength, and the total is capped at 1.
 
+The historical tuning results below predate the fold correction. The later-pick and outcome-ranking replays now freeze role and strength evidence separately before each evaluation period, excluding same-day series. Later-pick outcome features infer lanes from the prefix plus the current pick, using role counts released from earlier series only.
+
 The later-pick value is wired into the pick rank with a validated weight, which is currently 0. The replay below selected 0.5 for denial alone on 3,110 validation picks, a +0.10-point change in top-three agreement. On 4,210 holdout picks that weight changed 231 ranks and moved top-three agreement from 17.91% to 17.81% (95% interval −0.36 to +0.18 points). Larger weights lowered agreement on both periods. Subtracting clear counters of the candidate selected a weight of 0. The card line remains for context. These tests measure agreement with recorded pro picks, not the effect of following the advice.
 
 ```powershell
 python -m draft_room.backtests.later_picks ..\stl-hackathon-2026-grid-starter
+```
+
+A second test checks game results. For each recorded game it sums the denial value of each team's actual picks from past-only scouting. It then adds the difference to the winner forecast trained on the first 60% of series and validated on the next 15%. On 412 holdout games, the strength-and-draft forecast scored a Brier score of 0.22781. With denial added it scored 0.22793, which is slightly worse (95% interval for the gain −0.00021 to −0.00005). The team with more denial value won 47.5% of the 183 games where the values differed (39.4% to 55.2%). The test repeats this for evenly matched teams, using the strength-only forecast. Between 40% and 60% (252 games), denial again made the forecast slightly worse, and the learned draft features gave no measurable gain over strength alone (−0.00173 to +0.00138). Between 45% and 55% (134 games), the team with more denial value won 57.4% of 68 games (43.8% to 69.6%), which is too few games to separate from chance.
+
+```powershell
+python -m draft_room.backtests.later_pick_outcomes ..\stl-hackathon-2026-grid-starter
+```
+
+### Agreement and game results together
+
+This replay scores the whole final rank two ways on every recorded pick and ban in the validation and holdout series. **Agreement** is top-three agreement and reciprocal rank within the top three. The **win gap** compares the recorded actions of each game's winner and loser. It takes each team's mean shortlist percentile of its recorded actions, where the top card is 1 and an action outside the shortlist is 0, and subtracts the loser's from the winner's. The close-game gap uses games where the pre-draft strength forecast (team, roster and side) is between 40% and 60%. For each action type, a coordinate search tunes the final-rank weights on validation for agreement, for the win gap, and for both scaled by their bootstrap spread. Each result is compared with the live weights on the holdout. Shortlist membership stays as in the live ranking, and the offline re-rank reproduced the app's order on every decision.
+
+On 4,210 holdout picks, agreement-tuned weights raised top-three agreement from 17.91% to 19.31% (95% interval +0.67 to +2.12 points). These weights halve the open-role fit and Pairings weights and raise the strategy weight to 1.5. The close-game win gap moved from +0.008 to +0.011 (−0.006 to +0.014). Weights tuned for the win gap improved it on validation but not on the holdout, where they lowered top-three agreement by 1.66 points. The combined weights changed holdout agreement by +0.62 points and the close-game gap by +0.005, and both intervals included zero. No ban weights changed either measure on the holdout. Between evenly matched teams, the ranking does not yet rate winners' drafts measurably above losers'. The 412 holdout games limit the size of effect this test can detect.
+
+Draft Room uses the agreement-tuned pick weights for the final pick rank. The live ban weights are unchanged. `--save-weights` saves the agreement-tuned weights for an action type only if the validation interval for top-three agreement is above zero and the interval for the close-game win gap reaches zero or higher. The weights go in the ignored `.draft-room/grid-final-rank-weights.json`, tied to the imported database. They change only the order within the shortlist, as in the replay. Restart Draft Room after saving.
+
+```powershell
+python -m draft_room.backtests.outcome_ranking ..\stl-hackathon-2026-grid-starter --save-weights
 ```
 
 Build the scouting summaries and retrain the win model with the authorized GRID checkout that matches the local import.
@@ -87,10 +318,12 @@ On the current import, the 414 held-out games across 182 series yielded a Brier 
 The **Game plan** panel stays at the top of the board. Until both teams lock five picks, it shows how many picks are in. Once the draft locks, the panel highlights and its **Open game plan** button blinks until you open it. The dialog groups the plan into five tabs:
 
 - **Our comp plan**: the lane to play around, the lane to protect, our jungler's usual route on this champion, whether our support can roam with this bot carry, and the composition plan.
-- **Counter their comp**: the opposing jungler's style (early ganker, standard clear or farm-first), first lane, start side, invade rate and scuttle side, their support's roaming, their strongest lane, and how to play into their composition.
+- **Counter their comp**: the opposing jungler's observed visit timings, first-lane estimates, start side, invade rate and scuttle side, their support's roaming, their strongest lane, and how to play into their composition.
 - **Lane matchups**: Top, Mid/jungle and Bot duo. Each lane looks for GRID games with the same matchup. It prefers games where the junglers (top), the full duos (bot) or the mid/jungle pairs (mid) also match. The card reports gold at 10:00 and 15:00, early lane kills, dives under the outer turret, jungle visits and first turret, and flags rates that stand out from the league. With fewer than three direct games, it compares each champion's usual lane result instead.
 - **Vision & objectives**: Control Wards and vision score by 15:00 in each team's last 12 games with telemetry, compared with the league, plus first dragon, void grubs, Rift Herald and first-turret habits.
 - **Reference games**: comparable drafts with the exact five champions or same-archetype swaps, described below.
+
+The scout separates no detected visit from observed visits after 5:00. It adds 12 games of archive prior to first-lane counts and names a lane only with at least three observations, a 55% adjusted share and a 15-point lead. In the fixed 422-game scouting replay the adjusted most frequent lane was correct 447/778 times versus 396/778 before and 453/778 for always mid. Only 87 met the call threshold, with 55 correct. Mid-only history excludes jungle gold. Champion-only, mixed-support and mid-only matches cannot trigger a map focus. A lane verdict requires three measured gold observations. Objective captures describe results and isolated reference games appear as replay examples.
 
 Jungle and support tendencies use the team's own games on that champion when it has at least three. Otherwise they use all teams on that champion, then the team's recent games on any champion. Each card names its scope and sample size.
 

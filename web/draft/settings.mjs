@@ -4,6 +4,19 @@ const teamFields = [["team", "Team"], ["opponent", "Opponent"]];
 const customTeam = ":custom";
 const otherTeams = "Other teams";
 
+export function applyRanking(config, mode = "phase") {
+  Object.assign(config, {
+    rotation: true, responses: true, playerPools: true, hybrid: true,
+    contextual: true, expanded: true, rerank: true, phaseWeights: true,
+    executionRanking: false, banImpact: false, packages: mode === "combined",
+    strategyMode: mode === "phase" || mode === "combined" ? "" : mode,
+  });
+}
+
+export function rankingMode(config) {
+  return config.strategyMode || (config.packages ? "combined" : "phase");
+}
+
 function selectedTeam(form, name, suffix) {
   const choice = form.elements["grid" + suffix].value;
   return choice === customTeam ? form.elements[name].value : choice;
@@ -68,6 +81,7 @@ function openSettings() {
   for (const field of ["comfort","disabled"]) form.elements[field].value = config[field].map(champName).join(", ");
   form.elements.plannedPick.value = config.plannedPick ? champName(config.plannedPick) : "";
   form.elements.fearless.checked = config.fearless;
+  form.elements.rankingMode.value = rankingMode(config);
   populateTeamChoices(form, config);
   updateDraftSettings(form);
   $("#settingsError").textContent = "";
@@ -120,6 +134,8 @@ export function bindSettings(operation) {
       }
       config.format = Number(config.format);
       config.fearless = form.elements.fearless.checked;
+      applyRanking(config, config.rankingMode);
+      delete config.rankingMode;
       config.comfort = readChampionList(config.comfort);
       config.disabled = readChampionList(config.disabled);
       const planned = readChampionList(config.plannedPick);

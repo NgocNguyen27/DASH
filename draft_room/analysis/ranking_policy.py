@@ -7,6 +7,9 @@ from draft_room.analysis.recommend_evidence import CATEGORIES, evidence_points
 
 RANK_FILE = "grid-rank-weights.json"
 RANK_VERSION = 1
+FINAL_FILE = "grid-final-rank-weights.json"
+FINAL_VERSION = 1
+FINAL_KEYS = ("draft", "fit", *CATEGORIES, "fearless", "stage", "duo", "strategy", "later")
 SHORTLIST_SIZE = 12
 SHORTLIST_SCALE = 24.0
 SCOUT_CAP = 2.0
@@ -34,6 +37,42 @@ def load_ranking(path, database):
         return policies
     except (OSError, ValueError, KeyError, TypeError):
         return {}
+
+
+def final_weights(policy):
+    """Final-rank multipliers. Validated weights replace the ones implied by the shortlist policy."""
+    if final := policy.get("final"):
+        return final
+    return {"draft": policy["draft"], "fit": policy["shortlist"], **policy["scouting"],
+            "fearless": policy["fearless"], "stage": 1.0, "duo": 1.0, "strategy": 1.0,
+            "later": policy.get("later", LATER_WEIGHT)}
+
+
+def load_final_ranking(path, database):
+    try:
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        if saved["version"] != FINAL_VERSION or saved["database_sha256"] != grid_database_signature(database):
+            return {}
+        weights = saved["weights"]
+        for row in weights.values():
+            if set(row) != set(FINAL_KEYS) or not all(
+                    isinstance(row[key], (float, int)) and 0 <= row[key] <= 4 for key in FINAL_KEYS):
+                return {}
+        return weights
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return {}
+
+
+def with_final(policies, final):
+    return {kind: {**policy, "final": final[kind]} if kind in final else policy for kind, policy in policies.items()}
+
+
+def raw_scouting(rows):
+    totals = dict.fromkeys(CATEGORIES, 0.0)
+    for row in rows:
+        if row.get("category") in totals:
+            totals[row["category"]] = round(totals[row["category"]] + row.get("rawPoints", row["points"]), 3)
+    return totals
 
 
 def scout_totals(rows):

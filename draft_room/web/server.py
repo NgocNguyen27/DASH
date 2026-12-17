@@ -14,13 +14,14 @@ from urllib.parse import parse_qsl, quote, urlsplit
 
 from draft_room.analysis.coach import analyze, is_explanation_question, local_answer, report
 from draft_room.analysis.match_model import MODEL_FILE, load_model
-from draft_room.analysis.ranking_policy import RANK_FILE, load_ranking
+from draft_room.analysis.ranking_policy import FINAL_FILE, RANK_FILE, load_final_ranking, load_ranking, with_final
 from draft_room.domain.champions import Catalog, ROLES
 from draft_room.domain.state import chat_moves, default_state, transition, validate, view
 from draft_room.domain.tournament_patches import LCS_PATCHES
 from draft_room.grid.history import status
 from draft_room.grid.lane_scouting import LANE_FILE, load_roles
 from draft_room.grid.macro_scouting import MACRO_FILE, load_macro_scouting
+from draft_room.grid.responses import RESPONSE_FILE, load_responses
 from draft_room.grid.scouting import SCOUT_FILE, load_scouting
 from draft_room.grid.team_directory import team_directory
 from draft_room.paths import GRID_DB, ROOT, RUNTIME
@@ -31,7 +32,7 @@ COOKIE = "draft_room_session"
 ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javascript"),
           "/styles.css": ("styles.css", "text/css"),
           **{f"/draft/{name}.mjs": (f"draft/{name}.mjs", "text/javascript")
-             for name in ("board", "macro", "recommendations", "settings", "shared")},
+             for name in ("board", "coaching", "macro", "recommendations", "settings", "shared")},
           **{f"/roles/{role.lower()}.png": (f"roles/{role.lower()}.png", "image/png") for role in ROLES}}
 
 
@@ -44,8 +45,10 @@ class App:
         self.draft_model = load_model(runtime / MODEL_FILE, grid_path)
         self.scouting = load_scouting(runtime / SCOUT_FILE, grid_path)
         self.role_scouting = load_roles(runtime / LANE_FILE, grid_path)
+        self.responses = load_responses(runtime / RESPONSE_FILE, grid_path)
         self.macro_scouting = load_macro_scouting(runtime / MACRO_FILE, grid_path)
-        self.rank_policies = load_ranking(runtime / RANK_FILE, grid_path)
+        self.rank_policies = with_final(load_ranking(runtime / RANK_FILE, grid_path),
+                                        load_final_ranking(runtime / FINAL_FILE, grid_path))
         self.catalog = Catalog(runtime / "champions.json")
         self.accounts = Accounts(runtime / "openai-registration.json", origin)
         self.knowledge = (ROOT / "COACHING.md").read_text(encoding="utf-8")
@@ -56,10 +59,22 @@ class App:
                 print(f"Data Dragon unavailable ({type(error).__name__}). Using the cached or fallback catalog.")
 
     def full_state(self, state):
+        roles = self.role_scouting or {}
+        if state["config"].get("responses") and state["config"]["source"] == "grid" and self.responses:
+            model = self.responses if state["config"].get("playerPools", True) else {**self.responses, "pools": {}}
+            roles = {**roles, "responses": model}
         analysis = analyze(state, self.catalog, self.grid_path, self.draft_model, self.scouting,
-                           self.rank_policies, self.role_scouting or {}, executor=self.analysis_executor,
+                           self.rank_policies, roles, executor=self.analysis_executor,
                            macro_scouting=self.macro_scouting)
-        return {**view(state, self.catalog), "analysis": analysis, "report": report(state, analysis, self.catalog)}
+        pools = {}
+        if state["config"]["source"] == "grid" and self.responses:
+            for key in ("team", "opponent"):
+                name = state["config"][key].casefold()
+                labels = self.responses.get("rosters", {}).get(name, [])
+                pools[key] = [{**(labels[i] if i < len(labels) else {}), "counts": counts}
+                              for i, counts in enumerate(self.responses["pools"].get(name, []))]
+        return {**view(state, self.catalog), "analysis": analysis, "playerPools": pools,
+                "report": report(state, analysis, self.catalog)}
 
     def bootstrap(self, browser):
         initial = default_state()

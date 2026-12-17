@@ -19,7 +19,7 @@ function matchSummary(scout) {
     + losses + (losses === 1 ? " loss · " : " losses · ") + counts;
 }
 
-function exampleDetails(example) {
+function exampleDetails(example, laneOnly = false) {
   if (!example) return "";
   const context = [example.team + " vs " + example.opponent, example.day, "Patch " + example.patch];
   if (example.at != null) {
@@ -29,7 +29,7 @@ function exampleDetails(example) {
   const changes = example.changes.map(change =>
     change.role + " · " + change.historical + " for " + change.current + " (" + change.archetype + ")");
   return '<details class="macro-example"><summary>Match example</summary><p>'
-    + escapeHtml(context.join(" · ")) + "</p><p>" + escapeHtml(changes.join(" · ") || "Exact five champions")
+    + escapeHtml(context.join(" · ")) + "</p><p>" + escapeHtml(laneOnly ? (example.matchScope || "Lane matchup only") : changes.join(" · ") || "Exact five champions on this team")
     + "</p></details>";
 }
 
@@ -72,7 +72,7 @@ function laneCard(lane) {
     + '<p class="plan-scope">' + escapeHtml(lane.scope + record) + "</p>"
     + (lane.action ? '<p class="plan-action">' + escapeHtml(lane.action) + "</p>" : "")
     + (notes ? '<ul class="plan-evidence">' + notes + "</ul>" : "")
-    + exampleDetails(lane.example) + "</article>";
+    + exampleDetails(lane.example, true) + "</article>";
 }
 
 function missingPatterns(macro) {
@@ -82,12 +82,13 @@ function missingPatterns(macro) {
 }
 
 function compositionCard(macro, opposing) {
-  const profile = (opposing ? macro.profiles?.opponent : macro.profiles?.ours) || [];
+  const read = macro.composition;
   return {
-    title: (opposing ? "Their composition: " : "Our composition: ") + (profile.join(" · ") || "standard"),
-    action: opposing ? macro.composition.watch : macro.composition.plan,
+    title: opposing ? "Against their plan · " + read.enemyTitle : read.title,
+    action: opposing ? read.watch : read.plan,
+    evidence: opposing ? read.enemyStrengths : read.strengths,
     tone: opposing ? "enemy" : "info",
-    scope: "Champion-kit read",
+    scope: "Champion-kit estimate · roles inferred",
   };
 }
 
@@ -95,12 +96,16 @@ function tabContent(macro, tab) {
   const patterns = macro.patterns;
   const missing = missingPatterns(macro);
   if (tab === "ours") {
-    return section("Win conditions", patterns?.plan || [], missing)
-      + section("Composition", [compositionCard(macro, false)], "");
+    const read = macro.composition;
+    const execution = {title: "Execution risk · " + read.execution, action: read.fallback,
+      tone: read.risks.length ? "risk" : "info", evidence: read.risks,
+      scope: "Fallback and coordination checks · kit estimates"};
+    return section("Win condition", [compositionCard(macro, false), execution], "")
+      + section("Opening and lane evidence", patterns?.plan || [], missing);
   }
   if (tab === "counter") {
-    return section("Opponent tendencies", patterns?.counter || [], missing)
-      + section("Composition", [compositionCard(macro, true)], "");
+    return section("Deny their win condition", [compositionCard(macro, true)], "")
+      + section("Opponent tendencies", patterns?.counter || [], missing);
   }
   if (tab === "lanes") {
     return patterns?.lanes?.length
@@ -125,13 +130,13 @@ function tabContent(macro, tab) {
 
 function tabCount(macro, tab) {
   const patterns = macro.patterns || {};
-  return {ours: (patterns.plan || []).length + 1, counter: (patterns.counter || []).length + 1,
+  return {ours: (patterns.plan || []).length + 2, counter: (patterns.counter || []).length + 1,
     lanes: (patterns.lanes || []).length, vision: (patterns.vision || []).length,
     history: macro.wins.length + macro.losses.length + macro.warnings.length}[tab];
 }
 
 function headline(macro) {
-  return macro.patterns?.headline || macro.composition.plan;
+  return macro.composition.title + " · " + macro.composition.plan;
 }
 
 function draftKey() {
