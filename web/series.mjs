@@ -1,5 +1,6 @@
 import {$, champName, escapeHtml, portrait, showNotice, teamLogo, ui} from "./draft/shared.mjs";
 import {openSettings} from "./draft/settings.mjs";
+import {offerTour} from "./draft/tour.mjs";
 
 const TRASH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M10 11v6M14 11v6'
   + 'M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
@@ -10,6 +11,7 @@ function showScreen(name) {
   $("#headerTitle").textContent = name === "draft" ? "Draft workspace" : "LeDAR";
   $("#draftBreadcrumb").hidden = name !== "draft";
   for (const screen of ["account", "series", "draft"]) $("#" + screen + "Screen").hidden = screen !== name;
+  if (name === "draft") offerTour();
 }
 
 const compactWorkspace = window.matchMedia("(max-width: 720px)");

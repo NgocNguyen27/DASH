@@ -35,7 +35,7 @@ h2{font-size:1.08rem;letter-spacing:-.025em}
 
 .coach-forecast{border-radius:13px;background:linear-gradient(110deg,#28263f,#1c243c);padding:8px;margin:6px 0;gap:10px;box-shadow:inset 2px 0 #fa88ab88}
 .coach-forecast .coach-note{margin:0;font-size:.74rem}
-#coachNav{padding-bottom:12px;border-bottom:1px solid var(--stroke)}
+#coachNav .coach-tabs{margin-bottom:0}
 #coachBody{display:grid;grid-template-columns:minmax(0,1fr);gap:12px;padding-top:14px}
 #coachBody h3{font-size:.9rem;margin:0 0 5px;color:var(--mint)}
 #coachBody h3:not(:first-child){margin-top:13px}
@@ -49,7 +49,6 @@ h2{font-size:1.08rem;letter-spacing:-.025em}
 .coach-pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 #coachBody article{background:var(--surface);border:1px solid var(--stroke);border-radius:9px;padding:13px}
 #coachBody article article{padding:0;border:0;border-top:1px solid var(--stroke);padding-top:10px;margin-top:11px;border-radius:0}
-.coach-choice select{min-width:0;flex:1}
 @media(max-width:560px){
   .coach-pair{grid-template-columns:minmax(0,1fr)}
   .coach nav button{flex:auto}
@@ -1502,3 +1501,67 @@ body:has(#draftScreen:not([hidden])) { overflow: hidden; }
 .series-delete:hover:enabled,.series-delete:focus-visible{color:var(--red);border-color:#ff829f80;background:#ff829f14}
 .series-delete:active:enabled{transform:scale(.94)}
 .series-list-item{overflow:hidden}
+
+/* Guided tour of the draft workspace */
+.tour-icon { font-weight: 800; font-size: .98rem; }
+.tour-layer { position: fixed; inset: 0; z-index: 2000; animation: tour-in .22s ease-out; }
+.tour-layer.leaving { animation: tour-out .2s ease-in forwards; }
+.tour-spot {
+  position: fixed; border-radius: 16px; pointer-events: none;
+  box-shadow: 0 0 0 200vmax #040817b3, 0 0 0 2px var(--mint), 0 0 26px #70efda55;
+  transition: left .32s cubic-bezier(.2,.8,.2,1), top .32s cubic-bezier(.2,.8,.2,1),
+    width .32s cubic-bezier(.2,.8,.2,1), height .32s cubic-bezier(.2,.8,.2,1);
+}
+.tour-layer:has(.tour-spot[hidden]) { background: #040817b3; }
+.tour-card {
+  position: fixed; width: min(360px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); overflow: auto;
+  padding: 15px 17px 14px; border: 1px solid var(--glass-rim); border-radius: 18px;
+  background: var(--glass-layer); backdrop-filter: var(--glass-blur); -webkit-backdrop-filter: var(--glass-blur);
+  box-shadow: var(--glass-shadow), 0 18px 48px #02061299, inset 0 1px 0 #ffffff14;
+  color: var(--text); font-size: .86rem; line-height: 1.5;
+  transition: left .32s cubic-bezier(.2,.8,.2,1), top .32s cubic-bezier(.2,.8,.2,1);
+}
+.tour-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.tour-count { color: var(--mint); font-size: .7rem; font-weight: 700; letter-spacing: .12em; text-transform: uppercase; }
+.tour-close {
+  width: 28px; height: 28px; border: 1px solid transparent; border-radius: 9px;
+  background: transparent; color: var(--sub); font-size: 1.15rem; line-height: 1;
+}
+.tour-close:hover { background: #ffffff12; color: var(--text); }
+.tour-progress { height: 3px; margin: 8px 0 11px; border-radius: 999px; background: #ffffff14; overflow: hidden; }
+.tour-progress span { display: block; height: 100%; width: 0; border-radius: inherit;
+  background: linear-gradient(90deg, var(--blue), var(--mint)); transition: width .3s ease; }
+.tour-card h2 { margin-bottom: 6px; font-size: 1.04rem; }
+.tour-body { display: grid; gap: 7px; color: var(--sub); }
+.tour-note { color: var(--gold); font-size: .8rem; }
+.tour-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-top: 13px; }
+.tour-nav { display: flex; gap: 7px; margin-inline-start: auto; }
+.tour-foot .button { min-height: 32px; padding: 5px 12px; font-size: .82rem; }
+@keyframes tour-in { from { opacity: 0; } }
+@keyframes tour-out { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) {
+  .tour-layer, .tour-layer.leaving { animation: none; }
+  .tour-spot, .tour-card, .tour-progress span { transition: none; }
+}
+
+/* Branches and Compare candidate tabs use the game plan tab design. */
+/* The row scrolls sideways when options overflow, which clips borders, so the baseline is an inset shadow
+   and the gold underline sits inside the row. */
+.coach .coach-tabs { flex: 1; min-width: 0; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+  border-bottom: 0; box-shadow: inset 0 -1px var(--stroke); }
+.coach .coach-tabs::-webkit-scrollbar { display: none; }
+.coach .coach-tabs button[role=tab] {
+  flex: none; display: flex; align-items: center; gap: 6px; max-width: none; margin-bottom: 0; padding: 8px 10px;
+  border: 0; border-bottom: 2px solid transparent; border-radius: 0; background: transparent; box-shadow: none;
+  color: var(--sub); font-size: .82rem; font-weight: 650; white-space: nowrap; transform: none;
+}
+.coach .coach-tabs button[role=tab]:hover { background: transparent; color: var(--text); border-color: transparent; transform: none; }
+.coach .coach-tabs button[role=tab][aria-selected=true] { color: var(--gold); border-bottom-color: var(--gold); }
+.coach .coach-tabs .rec-portrait { width: 20px; height: 20px; flex: none; }
+.coach .coach-tabs button[role=tab]:not([aria-selected=true]) .rec-portrait { opacity: .72; }
+#coachBody article > .coach-tabs { margin: -4px 0 12px; }
+
+/* Hide the text cursor that caret browsing (F7) draws on clicked text, logos and cards.
+   Text fields keep their normal cursor. */
+body { caret-color: transparent; }
+:is(input, textarea, select, [contenteditable]:not([contenteditable=false])) { caret-color: auto; }

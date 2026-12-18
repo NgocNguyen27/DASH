@@ -5,6 +5,7 @@ import {bindGamePlan, renderMacro} from "./draft/macro.mjs";
 import {bindRecommendationTabs, renderRecommendationLoading, renderRecommendations, showRecommendation} from "./draft/recommendations.mjs";
 import {bindSettings} from "./draft/settings.mjs";
 import {bindResult, renderResult} from "./draft/result.mjs";
+import {bindTour} from "./draft/tour.mjs";
 import {bindSeries, renderSeriesGames} from "./series.mjs";
 
 const ACTION_TIMEOUT = 30_000, ANALYSIS_TIMEOUT = 90_000;
@@ -201,6 +202,7 @@ bindGamePlan();
 bindCoaching();
 bindRecommendationTabs();
 bindResult(operation);
+bindTour();
 document.querySelectorAll(".close-dialog").forEach(button => button.addEventListener("click", ()=>button.closest("dialog").close()));
 for (const [selector, opponent] of [["#recommendations", false], ["#opponentRecommendations", true]]) {
   $(selector).addEventListener("click", event => {

@@ -9,8 +9,11 @@ const risk = text => text ? `<p class="coach-risk">${esc(text)}</p>` : "";
 const sample = ([n, total]) => total ? n + "/" + total : "no sample";
 const label = move => titleCase(move.side) + " " + move.kind + " " + champName(move.id);
 const assuming = moves => moves.length ? note("Assumes " + moves.map(label).join(" → ")) : "";
-const button = (key, value, text, active) => `<button type="button" data-${key}="${value}"
-  ${active == null ? "" : 'aria-pressed="' + active + '"'}>${esc(text)}</button>`;
+// Candidate tabs share the game plan's tab design. `key` names the data attribute that carries the row index.
+const tabs = (label, rows, active, key) => `<div class="plan-tabs coach-tabs" role="tablist" aria-label="${esc(label)}">`
+  + rows.map((row, i) => `<button type="button" role="tab" data-${key}="${i}" aria-selected="${i === active}"`
+    + ` aria-controls="coachBody" tabindex="${i === active ? 0 : -1}">${face(row.id)}${name(row.id)}</button>`).join("")
+  + "</div>";
 
 export function renderCoaching() {
   const analysis = ui.result.analysis;
@@ -153,11 +156,6 @@ function branches(rows) {
     <tbody>${plans}</tbody></table>`;
 }
 
-function select(rows, index, key) {
-  return `<select aria-label="${key} candidate" data-choice="${key}">${rows.map((r,i) =>
-    `<option value="${i}" ${index === i ? "selected" : ""}>${name(r.id)}</option>`).join("")}</select>`;
-}
-
 function playerUsage(key, id) {
   const players = ui.result.playerPools[key] || [];
   const best = players.filter(p => p.counts[id]).sort((a,b) => b.counts[id] - a.counts[id])[0];
@@ -184,7 +182,7 @@ function comparison(rows) {
     const reply = moves.find(m => m.side !== config.side);
     const cost = config.plannedPick === row.id ? "Removes our planned pick." :
       config.comfort.includes(row.id) ? "Removes one of our comfort picks." : "";
-    return `<article><div class="coach-choice">${face(row.id)}${select(rows,index,i ? "right" : "left")}</div>
+    return `<article>${tabs(i ? "Second option" : "First option", rows, index, i ? "right" : "left")}
       <h3>Draft edge change</h3><strong>${row.draftDelta == null ? "Unavailable" : signedPoints(row.draftDelta)}</strong>
       ${note("Ranking " + signedPoints(row.rankScore,2))}
       <h3>${esc(row.banRole || row.primaryLane || "Flex")} · Team pick history</h3>${note("Us " + sample(row.usage[0]) + " · Them " + sample(row.usage[1]))}
@@ -205,8 +203,7 @@ function refresh() {
   $("#coachSubtitle").textContent = compare ? "Two options side by side, with the first opposing reply and projected plans."
     : "Projected continuations after each of our options. Forks show where a line leaves the main line.";
   const nav = $("#coachNav");
-  nav.innerHTML = compare || rows.length < 2 ? "" : rows.map((row, i) => `<button type="button" data-root="${i}" aria-pressed="${i === left}">`
-    + face(row.id) + name(row.id) + "</button>").join("");
+  nav.innerHTML = compare || rows.length < 2 ? "" : tabs("Our options", rows, left, "root");
   nav.hidden = !nav.innerHTML;
   $("#coachBody").innerHTML = !rows.length ? note("No more ranked actions for our team.") : compare ? comparison(rows) : branches(rows);
   // The tree is a grid with one column per projected move.
@@ -217,7 +214,7 @@ function refresh() {
 export function bindCoaching() {
   const dialog = $("#coachDialog");
   function click(event) {
-    const target = event.target.closest("[data-tool], [data-root]");
+    const target = event.target.closest("[data-tool], [data-root], [data-left], [data-right]");
     if (!target || target.disabled || !ui.result?.analysis) return;
     const {tool, root} = target.dataset;
     if (tool != null) tab = Number(tool);
@@ -225,20 +222,34 @@ export function bindCoaching() {
       if (right === Number(root)) right = left;
       left = Number(root);
     }
+    // Choosing the other column's option swaps the two.
+    let side = "";
+    if (target.dataset.left != null) {
+      const next = Number(target.dataset.left);
+      [left, right] = [next, next === right ? left : right];
+      side = "left";
+    } else if (target.dataset.right != null) {
+      const next = Number(target.dataset.right);
+      [left, right] = [next === left ? right : left, next];
+      side = "right";
+    }
     refresh();
     if (!dialog.open) dialog.showModal();
-    if (root != null) dialog.querySelector("[data-root][aria-pressed=true]")?.focus();
+    const key = root != null ? "root" : side;
+    if (key) dialog.querySelector(`[data-${key}][aria-selected=true]`)?.focus();
   }
   $("#draftTools").addEventListener("click",click);
   dialog.addEventListener("click",click);
-  dialog.addEventListener("change",event => {
-    const key = event.target.dataset.choice;
-    if (!key) return;
-    const next = Number(event.target.value);
-    if (key === "left") [left,right] = [next, next === right ? left : right];
-    if (key === "right") [left,right] = [next === left ? right : left, next];
-    refresh();
-    $('[data-choice="' + key + '"]').focus();
+  dialog.addEventListener("keydown", event => {
+    const current = event.target.closest(".coach-tabs [role=tab]");
+    if (!current) return;
+    const all = [...current.parentElement.querySelectorAll("[role=tab]")];
+    const index = all.indexOf(current);
+    const next = {ArrowRight: (index + 1) % all.length, ArrowLeft: (index - 1 + all.length) % all.length,
+      Home: 0, End: all.length - 1}[event.key];
+    if (next == null) return;
+    event.preventDefault();
+    all[next].click();
   });
   for (const selector of ["#ourTeam", "#opponentTeam"]) bindTeamFlyouts($(selector));
 }
