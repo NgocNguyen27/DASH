@@ -47,9 +47,17 @@ function group(title, rows, empty, color) {
 // Cards that have a place on the map, in panel order. renderPlan fills it per tab.
 let spots = [];
 
+// Sample strength next to a card's scope: weak under 8 games, moderate under 20, strong from 20.
+const CONFIDENCE = {strong: "Strong sample", moderate: "Moderate sample", weak: "Small sample"};
+function confidenceChip(row) {
+  if (!row.confidence) return "";
+  return '<span class="confidence-chip" data-level="' + escapeHtml(row.confidence) + '">'
+    + escapeHtml(CONFIDENCE[row.confidence] || row.confidence) + "</span>";
+}
+
 function cardBody(row) {
   const evidence = (row.evidence || []).map(line => "<li>" + escapeHtml(line) + "</li>").join("");
-  return (row.scope ? '<p class="plan-scope">' + escapeHtml(row.scope) + "</p>" : "")
+  return (row.scope ? '<p class="plan-scope">' + confidenceChip(row) + escapeHtml(row.scope) + "</p>" : "")
     + '<p class="plan-action">' + escapeHtml(row.action) + "</p>"
     + (evidence ? '<ul class="plan-evidence">' + evidence + "</ul>" : "");
 }
@@ -74,7 +82,8 @@ function spotBadge(spot) {
 function card(row) {
   const body = cardBody(row);
   const spot = spotFor(row, body);
-  return '<article class="plan-card" data-tone="' + escapeHtml(row.tone || "info") + '"' + spotAttributes(spot) + ">"
+  return '<article class="plan-card" data-tone="' + escapeHtml(row.tone || "info") + '"'
+    + (row.quiet ? ' data-quiet="true"' : "") + spotAttributes(spot) + ">"
     + "<h4>" + spotBadge(spot) + escapeHtml(row.title) + "</h4>" + body + "</article>";
 }
 
@@ -92,7 +101,7 @@ function laneInner(lane) {
     + escapeHtml(lane.theirs) + "</strong></div>"
     + '<div class="lane-meter" role="img" aria-label="' + escapeHtml(VERDICTS[lane.verdict] || "") + ' for us"'
     + ' data-position="' + position + '"><span class="lane-meter-fill"></span><span class="lane-meter-mark"></span></div>'
-    + '<p class="plan-scope">' + escapeHtml(lane.scope + record) + "</p>"
+    + '<p class="plan-scope">' + confidenceChip(lane) + escapeHtml(lane.scope + record) + "</p>"
     + (lane.action ? '<p class="plan-action">' + escapeHtml(lane.action) + "</p>" : "")
     + (notes ? '<ul class="plan-evidence">' + notes + "</ul>" : "");
 }
@@ -131,7 +140,7 @@ function compositionCard(macro, opposing) {
     action: opposing ? read.watch : read.plan,
     evidence: opposing ? read.enemyStrengths : read.strengths,
     tone: opposing ? "enemy" : "info",
-    scope: "Champion-kit estimate · roles inferred",
+    scope: "Champion-kit rule of thumb · not measured against game results",
   };
 }
 
@@ -157,7 +166,7 @@ function tabContent(macro, tab) {
     const read = macro.composition;
     const execution = {title: "Execution risk · " + read.execution, action: read.fallback,
       tone: read.risks.length ? "risk" : "info", evidence: read.risks,
-      scope: "Fallback and coordination checks · kit estimates"};
+      scope: "Kit rule of thumb · coordination checks"};
     const jungle = earlyJungleNotes();
     return section("Win condition", [compositionCard(macro, false), execution], "")
       + (jungle.length ? section("Early jungle allocation", jungle, "") : "")
@@ -195,8 +204,19 @@ function tabCount(macro, tab) {
     history: macro.wins.length + macro.losses.length + macro.warnings.length}[tab];
 }
 
+// Lead with measured GRID lane evidence; fall back to the composition rule of thumb only without it.
 function headline(macro) {
-  return macro.composition.title + " · " + macro.composition.plan;
+  return macro.patterns?.headline || macro.composition.title + " · " + macro.composition.plan;
+}
+
+function headlineMarkup(macro) {
+  const evidence = Boolean(macro.patterns?.headline);
+  const calls = macro.patterns?.calls || [];
+  return '<span>' + (evidence ? "Primary focus · GRID evidence" : "Composition read · rule of thumb") + "</span>"
+    + "<strong>" + escapeHtml(headline(macro)) + (evidence ? confidenceChip(macro.patterns.headlineSample || {}) : "")
+    + "</strong>"
+    + (calls.length ? '<ol class="plan-calls" aria-label="Calls for this game">' + calls.map(call =>
+      "<li>" + escapeHtml(call.text) + confidenceChip(call) + "</li>").join("") + "</ol>" : "");
 }
 
 function draftKey() {
@@ -210,7 +230,7 @@ function draftKey() {
 function renderPlan(macro) {
   const {team, opponent} = ui.result.state.config;
   $("#gamePlanSubtitle").textContent = team + " vs " + opponent;
-  $("#gamePlanHeadline").innerHTML = '<span>Primary focus</span><strong>' + escapeHtml(headline(macro)) + "</strong>";
+  $("#gamePlanHeadline").innerHTML = headlineMarkup(macro);
   $("#gamePlanTabs").innerHTML = TABS.map(([id, label]) => '<button type="button" role="tab" aria-controls="gamePlanBody" id="plan-tab-' + id
     + '" data-plan-tab="' + id + '" aria-selected="' + (plan.tab === id) + '" tabindex="' + (plan.tab === id ? 0 : -1)
     + '">' + escapeHtml(label) + '<span class="plan-count">' + tabCount(macro, id) + "</span></button>").join("");

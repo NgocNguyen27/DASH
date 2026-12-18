@@ -1565,3 +1565,19 @@ body:has(#draftScreen:not([hidden])) { overflow: hidden; }
    Text fields keep their normal cursor. */
 body { caret-color: transparent; }
 :is(input, textarea, select, [contenteditable]:not([contenteditable=false])) { caret-color: auto; }
+
+/* Game plan: sample-strength chips, calls list and folded "nothing unusual" cards */
+.confidence-chip {
+  display: inline-block; margin-inline-end: 6px; padding: 0 6px; border-radius: 999px; vertical-align: 1px;
+  font-size: .62rem; font-weight: 700; letter-spacing: .04em; text-transform: uppercase;
+  border: 1px solid currentColor; opacity: .9;
+}
+.confidence-chip[data-level=strong] { color: var(--mint); }
+.confidence-chip[data-level=moderate] { color: var(--blue); }
+.confidence-chip[data-level=weak] { color: var(--gold); }
+.plan-calls { display: grid; gap: 3px; margin: 6px 0 0; padding-inline-start: 18px; font-size: .82rem; color: var(--sub); }
+.plan-calls li::marker { color: var(--gold); font-weight: 700; }
+.plan-calls .confidence-chip { margin: 0 0 0 7px; }
+.plan-card[data-quiet=true] { opacity: .78; }
+.plan-card[data-quiet=true] h4 { font-weight: 600; }
+.plan-headline strong .confidence-chip { margin: 0 0 0 8px; vertical-align: 2px; }

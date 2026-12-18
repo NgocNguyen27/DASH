@@ -942,7 +942,9 @@ def report(state, analysis, catalog):
     recs = analysis["recommendations"]
     if not next_us:
         if macro := analysis.get("macroStrategy"):
-            first = macro["composition"]["plan"]
+            # Lead with measured GRID evidence; the composition read is a kit rule of thumb.
+            evidence = (macro.get("patterns") or {}).get("headline")
+            first = f"{evidence}." if evidence else macro["composition"]["plan"]
             return f"Draft complete. {first} Open Game plan for matchup notes and record the winner after the game."
         return "Draft complete. Review the lineups and record the winner to advance the series."
     if not recs:

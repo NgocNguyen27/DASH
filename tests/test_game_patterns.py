@@ -57,7 +57,8 @@ class GamePatternTest(unittest.TestCase):
 
     def test_lane_matchups_set_the_focus_and_scout_the_enemy_jungler(self):
         archive = []
-        for index in range(4):
+        # Eight direct games: enough for a verdict once small samples are pulled toward the usual lane result.
+        for index in range(8):
             archive += game(index, OURS, ENEMY, lanes(top=900, bot=-1200),
                             their_jungle=jungle("Bot", 150),
                             our_support={"roam": .3, "roamMid": .25, "roamTop": .05, "firstRoamAt": 300})
@@ -81,9 +82,59 @@ class GamePatternTest(unittest.TestCase):
         self.assertIn("Keep Lulu with Jinx", titles)
         enemy = next(card for card in result["counter"] if card["title"].startswith("Track their"))
         self.assertEqual(enemy["title"], "Track their Sejuani: early lane presence")
-        self.assertEqual(enemy["scope"], "Rival team on Sejuani · 4 games")
-        self.assertIn("First lane visited: Bot in 4/4 games, median first appearance 2:30", enemy["evidence"])
+        self.assertEqual(enemy["scope"], "Rival team on Sejuani · 8 games")
+        self.assertTrue(any(line.startswith("First lane visited: Bot in 8/8 games (league ")
+                            and line.endswith("median first appearance 2:30") for line in enemy["evidence"]))
+        self.assertEqual(enemy["firstLane"], "Bot")
         self.assertTrue(any(card["title"].startswith("Potential pressure: bot") for card in result["counter"]))
+        # Lane notes describe whichever teams played these champions, never "we".
+        self.assertFalse(any(note.startswith(("We ", "They ")) for lane in result["lanes"] for note in lane["notes"]))
+        self.assertEqual(top["confidence"], "moderate")
+        calls = [call["text"] for call in result["calls"]]
+        self.assertNotIn(result["headline"], calls)
+        self.assertEqual(result["headlineSample"]["confidence"], "moderate")
+        self.assertTrue(any(call.startswith("Their Sejuani usually shows bot first") for call in calls))
+
+    def test_small_samples_do_not_drive_the_plan(self):
+        archive = []
+        for index in range(4):
+            archive += game(index, OURS, ENEMY, lanes(top=900, bot=-1200))
+        result = analyze_patterns(archive, *self.plans, self.catalog, ("Example team", "Rival team"))
+        top = result["lanes"][0]
+        self.assertEqual((top["verdict"], top["confidence"]), ("even", "weak"))
+        self.assertFalse(top["planEligible"])
+        self.assertIsNone(result["headline"])
+        self.assertTrue(any("Sample-adjusted estimate" in note for note in top["notes"]))
+
+    def test_roam_advice_follows_the_measured_bot_gold(self):
+        archive = []
+        for index in range(6):
+            archive += game(index, OURS, ENEMY, lanes(bot=40), team="T" + str(index), opponent="U" + str(index),
+                            our_support={"roam": .35, "roamMid": .3, "roamTop": .05, "firstRoamAt": 300})
+        result = analyze_patterns(archive, *self.plans, self.catalog, ("Example team", "Rival team"))
+        roam = next(card for card in result["plan"] if "Lulu" in card["title"])
+        self.assertEqual(roam["title"], "Lulu can roam")
+        archive = []
+        # Different enemy bot carries each game: no direct bot matchup, so the measured gold decides.
+        for index, carry in enumerate(("Kaisa", "Xayah", "Ezreal", "Varus", "Caitlyn", "Ashe")):
+            archive += game(index, OURS, ("Gnar", "Sejuani", "Viktor", carry, "Thresh"), lanes(bot=-900),
+                            team="T" + str(index), opponent="U" + str(index),
+                            our_support={"roam": .35, "roamMid": .3, "roamTop": .05, "firstRoamAt": 300})
+        result = analyze_patterns(archive, *self.plans, self.catalog, ("Example team", "Rival team"))
+        roam = next(card for card in result["plan"] if "Lulu" in card["title"])
+        self.assertEqual(roam["title"], "Keep Lulu with Jinx")
+        self.assertIn("bot fell behind when the support left (−900 gold at 10:00)", roam["action"])
+
+    def test_vision_filler_folds_into_one_quiet_card(self):
+        archive = []
+        for index in range(6):
+            archive += game(index, OURS, ENEMY, lanes())
+        result = analyze_patterns(archive, *self.plans, self.catalog, ("Example team", "Rival team"))
+        titles = [card["title"] for card in result["vision"]]
+        self.assertIn("Their vision: nothing unusual", titles)
+        self.assertIn("Our vision: nothing unusual", titles)
+        self.assertNotIn("Standard Control Ward usage", titles)
+        self.assertTrue(all(card.get("quiet") for card in result["vision"] if "nothing unusual" in card["title"]))
 
     def test_champion_lane_profiles_fill_in_without_direct_matchups(self):
         archive = []
