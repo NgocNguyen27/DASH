@@ -10,3 +10,4 @@ stl-hackathon-2026-grid-starter/
 *.jsonl.zst
 .idea/workspace.xml
 .idea/shelf/
+*.env

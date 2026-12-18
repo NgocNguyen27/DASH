@@ -1,0 +1,19 @@
+# Send only what the image needs. Everything else, including raw GRID files, stays out.
+*
+!Dockerfile
+!requirements.txt
+!app.py
+!COACHING.md
+!draft_room/
+!web/
+!.draft-room/grid.sqlite3
+!.draft-room/grid.team-regions.json
+!.draft-room/champions.json
+!.draft-room/grid-scouting.json
+!.draft-room/grid-responses.json
+!.draft-room/grid-role-scouting.json
+!.draft-room/grid-macro-scouting.json
+!.draft-room/grid-draft-model.json
+!.draft-room/grid-rank-weights.json
+!.draft-room/grid-final-rank-weights.json
+**/__pycache__

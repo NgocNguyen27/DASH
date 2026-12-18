@@ -15,11 +15,71 @@ python -m pip install -r requirements.txt
 python app.py
 ```
 
-Open [http://127.0.0.1:8765](http://127.0.0.1:8765). Keep the Python process running. Use `python app.py --port 8766` for a port conflict. Use the printed IP address for the application and its OAuth callback.
+Open [http://127.0.0.1:8765](http://127.0.0.1:8765). Keep the Python process running. Use `python app.py --port 8766` for a port conflict. Use the printed address to open the app.
 
 LeDAR can score both teams concurrently when projected draft outcomes affect both rankings. Use `python app.py --analysis-workers 1` to score serially.
 
 The app fetches Riot's Data Dragon catalog and uses Riot's CDN for champion icons. If Riot is unreachable, it uses its on-device cache or an offline roster with initials.
+
+There is no public sign-up. To create or reset accounts, list them as JSON before starting the app. Each password needs 8 to 128 characters. Listed accounts are created, or their passwords reset, at every start. Others are kept.
+
+```powershell
+$env:LEDAR_ACCOUNTS = '{"coach": "<password>", "judge-demo": "<password>"}'
+python app.py
+```
+
+You can also add or reset one account from a terminal with `python -m draft_room.web.accounts set-password coach`, which asks for the password. `python -m draft_room.web.accounts list` lists usernames.
+
+Without GRID data the app runs on the **Synthetic demo** source. To use real match history, build the data first.
+
+## Build the GRID data
+
+The app never reads raw GRID files while it runs. A one-time import loads them into `.draft-room/grid.sqlite3`, and the build commands turn that database into the scouting files the app loads at startup. Run every command from the project root, in this order. The examples assume the GRID starter is cloned next to this project as `..\stl-hackathon-2026-grid-starter`.
+
+**0. Get the data and cache the champion list.** Clone the GRID starter under a license that permits your use, then start the app once while online so it caches the current Data Dragon champion list in `.draft-room/champions.json`. Stop it with Ctrl+C. The build commands use that list.
+
+```powershell
+git clone https://github.com/cloud9esports/stl-hackathon-2026-grid-starter ..\stl-hackathon-2026-grid-starter
+python app.py
+```
+
+**1. Import the match history into SQLite.** `--max-series 0` loads every series. Add `--team 'Cloud9 Kia'` (repeatable) to limit the import to some teams.
+
+```powershell
+python -m draft_room.grid.history ..\stl-hackathon-2026-grid-starter --max-series 0
+```
+
+**2. Build the scouting files.** Each command reads the database and the matching raw files, then writes one file to `.draft-room`.
+
+```powershell
+python -m draft_room.grid.scouting ..\stl-hackathon-2026-grid-starter
+python -m draft_room.grid.lane_scouting ..\stl-hackathon-2026-grid-starter --sample-series 60
+python -m draft_room.grid.responses ..\stl-hackathon-2026-grid-starter
+python -m draft_room.grid.macro_scouting ..\stl-hackathon-2026-grid-starter --workers 6
+python -m draft_room.grid.evaluate ..\stl-hackathon-2026-grid-starter --save-model
+```
+
+**3. Tune the ranking weights.** Run them in this order: the second step reads the weights the first one saves. Both replay the whole archive and take longer than the other steps.
+
+```powershell
+python -m draft_room.backtests.tune_ranking ..\stl-hackathon-2026-grid-starter --save-weights
+python -m draft_room.backtests.outcome_ranking ..\stl-hackathon-2026-grid-starter --save-weights
+```
+
+**4. Restart the app** and choose **Local GRID import** under **Scouting data** in match settings.
+
+| Step | Writes | Used by the app for |
+| --- | --- | --- |
+| `grid.history` | `grid.sqlite3`, `grid.team-regions.json` | Team list and regions, each team's draft history |
+| `grid.scouting` | `grid-scouting.json` | Win records, pairings and lane matchups on cards and in **Why?** |
+| `grid.lane_scouting` | `grid-role-scouting.json` | Lane assignment, flex lanes, jungle attention |
+| `grid.responses` | `grid-responses.json` | Player pools, opponent forecast, history-based ranking |
+| `grid.macro_scouting` | `grid-macro-scouting.json` | Game plan panel and map |
+| `grid.evaluate --save-model` | `grid-draft-model.json` | Draft edge and win outlook |
+| `tune_ranking --save-weights` | `grid-rank-weights.json` | Ban and pick ranking weights |
+| `outcome_ranking --save-weights` | `grid-final-rank-weights.json` | Final pick rank weights |
+
+Every built file records which database it came from. After a new import, rebuild all of them: the app ignores a file built from a different database and falls back to simpler logic for that feature. Once the files are built, the app no longer needs the raw GRID folder, but rebuilding does. The backtests later in this README also read the raw folder.
 
 ## Project structure
 
@@ -32,7 +92,7 @@ The app fetches Riot's Data Dragon catalog and uses Riot's CDN for champion icon
 
 ## Rehearse a draft
 
-Accounts and series are stored on this machine in `.draft-room/series.sqlite3`. The same signed-in account can open them from another browser connected to this app instance.
+Accounts and series are stored on this machine in `.draft-room/series.sqlite3`, or in the folder named by `LEDAR_STATE`. The same signed-in account can open them from another browser connected to this app instance.
 
 1. Sign in with your provisioned local account. From **My series**, choose **New series** to open match settings, then choose **Start series**. Each draft action is saved automatically. Use **Continue** in the library to resume. The sidebar lists the games and opens completed drafts for review.
 2. In **Match settings**, set both teams, your Game 1 map side, first draft pick, and best-of format. Select your event's **Tournament patch** before the first ban. LCS presets cover 26.1 through 26.23 and apply the patch roster plus known release-patch restrictions. Add any organizer restrictions under **Event-disabled champions**. The patch applies to the entire series.
@@ -427,9 +487,7 @@ The draft board currently operates locally. The following connection instruction
 
 Open **AI settings** in LeDAR. To use your own key, paste it in **OpenAI API key**, optionally enter a model ID, and click **Use API key**. The default model is GPT-5 mini. The app checks the key when you send a strategy question and reports API errors alongside the local answer. API usage is billed separately to your OpenAI API project. The key lives in server memory for this browser session and is cleared when you disconnect or restart the app. Enter the key only in the local AI settings field. [OpenAI API keys](https://platform.openai.com/api-keys) · [API billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform)
 
-For ChatGPT plan usage, select **Continue with ChatGPT** from the same dialog, sign in through OpenAI, and grant plan usage if available on your account. The app uses OpenAI's loopback flow for local apps. Either connection can be turned off for typed strategy questions while keeping the full draft and local analysis available.
-
-ChatGPT receives the typed question, manually recorded draft and a locally computed candidate shortlist. Imported GRID rows, team history and match counts stay in the local application. The local rules engine validates actions. Access and refresh tokens stay in server memory. Sign in again after restarting the process. **Forget account** clears the local registration metadata. A hosted deployment requires a separate supported OAuth configuration. [OpenAI sign-in](https://developers.openai.com/siwc/token-sharing-open-source/sign-in) · [Inference](https://developers.openai.com/siwc/token-sharing-open-source/models-and-inference)
+The model receives the typed question, manually recorded draft and a locally computed candidate shortlist. Imported GRID rows, team history and match counts stay in the application. The local rules engine validates actions.
 
 ## Import GRID history
 
@@ -446,6 +504,50 @@ The importer reads the series index and completed, valid game and roster metadat
 Team regions come from the regional competitions listed in GRID metadata. To refresh those regions for an existing import, run `python -m draft_room.grid.history ..\stl-hackathon-2026-grid-starter --team-directory-only`. This preserves the match database and its generated scouting artifacts. Synthetic demo settings also offer custom team names.
 
 Scouting uses up to 36 recent games per team and prefers the configured map side with at least eight games. The candidate shortlist weighs recent pick frequency, comfort champions, roles, engage, frontline, damage mix, curated pairings, and archive-wide GRID evidence. The final rank adds the current-game draft swing and Fearless pool adjustment. The [coaching instructions](COACHING.md) explain what the assistant looks for. [GRID schema](https://github.com/cloud9esports/stl-hackathon-2026-grid-starter) · [GRID license](https://github.com/cloud9esports/stl-hackathon-2026-grid-starter/blob/main/LICENSE.md)
+
+## Host with Docker
+
+The image bundles the app, the imported database and the scouting files built from it. Raw GRID files stay out of the image. Build it from a checkout whose `.draft-room` folder holds a current import (see **Import GRID history** and the build commands above). `.dockerignore` lists exactly which data files are sent.
+
+```powershell
+docker build -t ledar .
+docker run -d --name ledar -p 7860:7860 --env-file ledar.env ledar
+```
+
+Keep the settings in an env file outside the repository, such as `ledar.env`:
+
+```
+LEDAR_PUBLIC_ORIGIN=http://localhost:7860
+LEDAR_ACCOUNTS={"coach": "<password>", "judge-demo": "<password>"}
+```
+
+On Windows, `.\run-container.ps1` does this with `ledar.env`. It builds the image when missing, replaces any running `ledar` container, waits for startup and prints the address. Add `-Build` after code or data changes, `-Port 8792` for another port, or `-Stop` to remove the container.
+
+To add or reset an account in a running container, run `docker exec -it ledar python -m draft_room.web.accounts set-password <name>`. Without a volume on `/app/state`, that account lasts until the container is removed. Accounts in `LEDAR_ACCOUNTS` are recreated at every start.
+
+| Setting | Purpose |
+| --- | --- |
+| `LEDAR_PUBLIC_ORIGIN` | The address people open, such as `https://ledar.example.com`. Requests for any other host or origin are refused. An `https` address also marks cookies `Secure` and sends HSTS. |
+| `LEDAR_TRUST_PROXY=1` | Behind a reverse proxy, read the client address and host from `X-Forwarded-For` and `X-Forwarded-Host`. |
+| `LEDAR_FRAME_ANCESTORS` | Origins allowed to embed the app in a frame, such as `https://huggingface.co`. Cookies then use `SameSite=None; Partitioned`. |
+| `LEDAR_ACCOUNTS` | JSON object of usernames and passwords, created or reset at every start. There is no public sign-up. |
+| `LEDAR_DEMO_USER`, `LEDAR_DEMO_PASSWORD` | One more account, for single-account setups. |
+| `LEDAR_STATE` | Writable folder for accounts and saved series (`/app/state` in the image). Mount a volume there to keep them across restarts. |
+| `LEDAR_DATA` | Folder with the database and built scouting files (`/app/data` in the image). |
+| `PORT`, `LEDAR_HOST` | Listening port and address (`7860` and `0.0.0.0` in the image). |
+
+Run a single container. Failed sign-ins are limited per client address and per username.
+
+### Hugging Face Spaces
+
+Sign in with a write token using `hf auth login`, then publish a Docker Space:
+
+```powershell
+python -m pip install -U huggingface_hub
+python deploy/huggingface_space.py --space <your-name>/LeDAR
+```
+
+The script uploads the Dockerfile, code and built data, and sets the public address, proxy and embedding variables. Add a Space secret named `LEDAR_ACCOUNTS` with the JSON list of accounts, such as one for you and one for judges. Accounts and series reset when a free Space restarts.
 
 ## Assets and verification
 

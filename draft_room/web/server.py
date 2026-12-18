@@ -1,18 +1,21 @@
-"""Run the local LeDAR web app with python app.py."""
+"""Run the LeDAR web app with python app.py."""
 
 import argparse
+from collections import deque
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 from http.cookies import SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from multiprocessing import get_context
+import os
 import re
 from secrets import token_urlsafe
 import sqlite3
 from threading import Lock
+import time
 import traceback
-from urllib.parse import parse_qsl, quote, urlsplit
+from urllib.parse import urlsplit
 
 from draft_room.analysis.coach import analyze, is_explanation_question, local_answer, report
 from draft_room.analysis.match_model import MODEL_FILE, load_model
@@ -26,8 +29,9 @@ from draft_room.grid.macro_scouting import MACRO_FILE, load_macro_scouting
 from draft_room.grid.responses import RESPONSE_FILE, load_responses
 from draft_room.grid.scouting import SCOUT_FILE, load_scouting
 from draft_room.grid.team_directory import team_directory
-from draft_room.paths import GRID_DB, ROOT, RUNTIME
-from draft_room.web.chatgpt import AccountError, Accounts
+from draft_room.paths import GRID_DB, ROOT, RUNTIME, STATE
+from draft_room.web.openai_api import AccountError, Accounts
+from draft_room.web.accounts import provision
 from draft_room.web.library import Library, LibraryError, SESSION_SECONDS
 
 STATIC = ROOT / "web"
@@ -60,10 +64,55 @@ class SupersededAnalysis(LibraryError):
         super().__init__(409, "A newer analysis request replaced this one.")
 
 
+class LoginLimiter:
+    """Slow down password guessing: failed sign-ins per client address and per username."""
+
+    def __init__(self, window=900, per_client=30, per_user=8):
+        self.window = window
+        self.limits = {"client": per_client, "user": per_user}
+        self.failures = {}
+        self.lock = Lock()
+
+    def _recent(self, key, now):
+        attempts = self.failures.get(key)
+        while attempts and attempts[0] <= now - self.window:
+            attempts.popleft()
+        if attempts is not None and not attempts:
+            del self.failures[key]
+            return 0
+        return len(attempts or ())
+
+    def check(self, client, user):
+        now = time.monotonic()
+        with self.lock:
+            if (self._recent(("client", client), now) >= self.limits["client"]
+                    or self._recent(("user", user), now) >= self.limits["user"]):
+                raise LibraryError(429, "Too many sign-in attempts. Wait a few minutes and try again.")
+
+    def fail(self, client, user):
+        now = time.monotonic()
+        with self.lock:
+            for key in (("client", client), ("user", user)):
+                self._recent(key, now)
+                self.failures.setdefault(key, deque()).append(now)
+
+    def clear(self, user):
+        with self.lock:
+            self.failures.pop(("user", user), None)
+
+
 class App:
-    def __init__(self, origin, offline=False, runtime=RUNTIME, grid_path=GRID_DB, *, analysis_executor=None):
+    def __init__(self, origin, offline=False, runtime=RUNTIME, grid_path=GRID_DB, *, state=None,
+                 analysis_executor=None, hosts=(), frame_ancestors="", trust_proxy=False):
         self.origin = origin
         self.host = urlsplit(origin).netloc
+        # A reverse proxy may forward the public host name; local runs only accept the printed address.
+        self.hosts = {self.host, *hosts}
+        self.secure = origin.startswith("https://")
+        self.frame_ancestors = frame_ancestors
+        self.trust_proxy = trust_proxy
+        self.logins = LoginLimiter()
+        state = runtime if state is None else state
         self.grid_path = grid_path
         self.analysis_executor = analysis_executor
         self.draft_model = load_model(runtime / MODEL_FILE, grid_path)
@@ -74,8 +123,8 @@ class App:
         self.rank_policies = with_final(load_ranking(runtime / RANK_FILE, grid_path),
                                         load_final_ranking(runtime / FINAL_FILE, grid_path))
         self.catalog = Catalog(runtime / "champions.json")
-        self.accounts = Accounts(runtime / "openai-registration.json", origin)
-        self.library = Library(runtime / "series.sqlite3")
+        self.accounts = Accounts()
+        self.library = Library(state / "series.sqlite3")
         self.knowledge = (ROOT / "COACHING.md").read_text(encoding="utf-8")
         # Per-series analysis slots: (owner, id) -> {"lock", "ticket", "users"}. Entries are dropped when unused.
         self._analysis_slots = {}
@@ -133,7 +182,7 @@ class App:
             if not action and op.get("useModel") and not is_explanation_question(text):
                 auth = self.accounts.status(browser)
                 if auth["ready"]:
-                    provider = "OpenAI API" if auth["provider"] == "openai-api" else "ChatGPT"
+                    provider = "OpenAI API"
                     try:
                         result["assistant"] = self.model_answer(browser, text, state, result["analysis"])
                         result["assistantMode"] = provider
@@ -210,8 +259,28 @@ class App:
 
 class Handler(BaseHTTPRequestHandler):
     def log_request(self, code="-", size="-"):
-        # The OAuth callback contains a single-use code in its query string.
+        # Keep request logs quiet; errors are still printed.
         pass
+
+    def cookie_attributes(self):
+        app = self.server.app
+        if app.frame_ancestors and app.secure:
+            # Embedded pages (such as a Hugging Face Space frame) need partitioned third-party cookies.
+            return "HttpOnly; Secure; SameSite=None; Partitioned; Path=/"
+        return "HttpOnly; SameSite=Lax; Path=/" + ("; Secure" if app.secure else "")
+
+    def client_address_key(self):
+        if self.server.app.trust_proxy:
+            forwarded = [part.strip() for part in self.headers.get("X-Forwarded-For", "").split(",") if part.strip()]
+            if forwarded:
+                return forwarded[-1]
+        return self.client_address[0]
+
+    def request_host(self):
+        app = self.server.app
+        if app.trust_proxy and self.headers.get("X-Forwarded-Host"):
+            return self.headers["X-Forwarded-Host"].split(",")[0].strip()
+        return self.headers.get("Host")
 
     def _cookie(self, name):
         cookies = SimpleCookie()
@@ -229,16 +298,21 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.send_header("X-Content-Type-Options", "nosniff")
         self.send_header("Referrer-Policy", "no-referrer")
+        app = self.server.app
+        ancestors = app.frame_ancestors or "'none'"
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; img-src 'self' https://ddragon.leagueoflegends.com "
                          "https://static.lolesports.com/teams/ https://pem.lol/api/assets/teams/; "
                          "style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
-                         "frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+                         f"frame-ancestors {ancestors}; base-uri 'none'; form-action 'self'")
+        if app.secure:
+            self.send_header("Strict-Transport-Security", "max-age=31536000")
+        attributes = self.cookie_attributes()
         if browser:
-            self.send_header("Set-Cookie", f"{COOKIE}={browser}; HttpOnly; SameSite=Lax; Path=/")
+            self.send_header("Set-Cookie", f"{COOKIE}={browser}; {attributes}")
         if account is not None:
             age = SESSION_SECONDS if account else 0
-            self.send_header("Set-Cookie", f"{LIBRARY_COOKIE}={account}; HttpOnly; SameSite=Lax; Path=/; Max-Age={age}")
+            self.send_header("Set-Cookie", f"{LIBRARY_COOKIE}={account}; {attributes}; Max-Age={age}")
         if target:
             self.send_header("Location", target)
         try:
@@ -260,8 +334,8 @@ class Handler(BaseHTTPRequestHandler):
 
     def handle_request(self):
         app = self.server.app
-        if self.headers.get("Host") != app.host:
-            self.json(403, {"error": "Use the printed loopback URL."})
+        if self.request_host() not in app.hosts:
+            self.json(403, {"error": "Open the app from its configured address."})
             return
         target = urlsplit(self.path)
         browser = self._cookie(COOKIE)
@@ -283,17 +357,11 @@ class Handler(BaseHTTPRequestHandler):
                     self.json(200, {"user": app.library.user(account)})
                 elif target.path == "/api/series":
                     self.json(200, {"series": app.library.list(self.owner(account))})
-                elif target.path == "/auth/callback":
-                    try:
-                        new_browser = app.accounts.complete(browser, dict(parse_qsl(target.query)))
-                        self.respond(303, b"", "text/plain", new_browser, "/?auth=connected")
-                    except AccountError as error:
-                        self.respond(303, b"", "text/plain", target="/?auth=" + quote(str(error)))
                 else:
                     self.json(404, {"error": "Page not found."})
                 return
             if self.headers.get("Origin") != app.origin:
-                self.json(403, {"error": "Open the app from its local address."})
+                self.json(403, {"error": "Open the app from its configured address."})
                 return
             if self.headers.get_content_type() != "application/json":
                 self.json(415, {"error": "Expected a JSON request."})
@@ -308,7 +376,16 @@ class Handler(BaseHTTPRequestHandler):
             if target.path == "/api/draft":
                 self.json(200, app.draft(data, browser))
             elif target.path == "/api/account/login":
-                user, session = app.library.authenticate(data.get("username"), data.get("password"))
+                client = self.client_address_key()
+                name = data.get("username")
+                name = name.strip().casefold() if isinstance(name, str) else ""
+                app.logins.check(client, name)
+                try:
+                    user, session = app.library.authenticate(data.get("username"), data.get("password"))
+                except LibraryError:
+                    app.logins.fail(client, name)
+                    raise
+                app.logins.clear(name)
                 app.library.sign_out(account)
                 self.json(200, {"user": user}, account=session)
             elif target.path == "/api/account/logout":
@@ -322,15 +399,12 @@ class Handler(BaseHTTPRequestHandler):
                 self.json(200, {"deleted": key})
             elif target.path in ("/api/series/create", "/api/series/open", "/api/series/action", "/api/series/analysis"):
                 self.json(200, app.saved_series(target.path, data, self.owner(account), browser))
-            elif target.path == "/auth/start":
-                browser = browser or token_urlsafe(32)
-                self.json(200, {"url": app.accounts.start(browser)}, browser)
             elif target.path == "/auth/api-key":
                 browser = browser or token_urlsafe(32)
                 app.accounts.set_api_key(browser, data.get("key"), data.get("model", ""))
                 self.json(200, {"auth": app.accounts.status(browser)}, browser)
             elif target.path == "/auth/logout":
-                app.accounts.sign_out(browser, forget=data.get("forget") is True)
+                app.accounts.sign_out(browser)
                 self.json(200, {"auth": app.accounts.status(browser)})
             else:
                 self.json(404, {"error": "Page not found."})
@@ -352,18 +426,36 @@ class Handler(BaseHTTPRequestHandler):
     do_POST = handle_request
 
 
+def env_flag(name):
+    return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--host", default=os.environ.get("LEDAR_HOST", "127.0.0.1"),
+                        help="Address to listen on. Use 0.0.0.0 inside a container.")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8765")))
+    parser.add_argument("--public-origin", default=os.environ.get("LEDAR_PUBLIC_ORIGIN", ""),
+                        help="Public URL the browser uses, such as https://ledar.example.com, when hosted.")
+    parser.add_argument("--frame-ancestors", default=os.environ.get("LEDAR_FRAME_ANCESTORS", ""),
+                        help="Space-separated origins allowed to embed the app, such as https://huggingface.co.")
+    parser.add_argument("--trust-proxy", action="store_true", default=env_flag("LEDAR_TRUST_PROXY"),
+                        help="Read the client address and host from X-Forwarded-* headers set by a reverse proxy.")
     parser.add_argument("--offline", action="store_true", help="Use cached champions and skip the Riot CDN metadata request.")
     parser.add_argument("--analysis-workers", type=int, choices=(1, 2), default=2,
                         help="Allow parallel scoring with 2 workers, or use 1 for serial scoring.")
     args = parser.parse_args()
+    public = args.public_origin.rstrip("/")
+    if public and (urlsplit(public).scheme not in ("http", "https") or not urlsplit(public).netloc
+                   or urlsplit(public).path):
+        parser.error("--public-origin must look like https://host.example.com")
     pool = (ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"))
             if args.analysis_workers == 2 else nullcontext())
-    with pool as executor, ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
-        origin = f"http://127.0.0.1:{server.server_port}"
-        server.app = App(origin, args.offline, analysis_executor=executor)
+    with pool as executor, ThreadingHTTPServer((args.host, args.port), Handler) as server:
+        origin = public or f"http://127.0.0.1:{server.server_port}"
+        server.app = App(origin, args.offline, state=STATE, analysis_executor=executor,
+                         frame_ancestors=args.frame_ancestors.strip(), trust_proxy=args.trust_proxy)
+        provision(server.app.library)
         print(f"LeDAR listening at {origin}", flush=True)
         try:
             server.serve_forever()

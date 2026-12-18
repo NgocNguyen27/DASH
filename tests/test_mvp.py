@@ -5,21 +5,16 @@ from io import BytesIO
 import json
 from multiprocessing import get_context
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import Mock, patch
 from urllib.error import HTTPError
-from urllib.parse import parse_qsl, urlsplit
-
-from cryptography.hazmat.primitives import hashes
-from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from zstandard import ZstdCompressor
 
 from draft_room.web.server import App
 from draft_room.backtests.recommendations import BASELINE, FULL, ordered_ranks, prepare
 from draft_room.backtests.draft_strategy import make_job, replay_rank
-from draft_room.web.chatgpt import Accounts, AccountError, ISSUER, PLAN_SCOPE, TOKEN_URL, b64
+from draft_room.web.openai_api import AccountError
 from draft_room.analysis.coach import project_option, recommendation_reasons, score_options
 from draft_room.domain.state import ACTIONS, blocked, choice_turn, default_state, next_move, schedule, transition, validate
 from draft_room.analysis.draft_strategy import DraftStrategy, RolePlans, composition_profile
@@ -352,7 +347,6 @@ class DraftTest(unittest.TestCase):
         self.assertTrue(auth["ready"])
         self.assertEqual(auth["provider"], "openai-api")
         self.assertNotIn(key, json.dumps(auth))
-        self.assertNotIn(key, self.app.accounts.path.read_text(encoding="utf-8"))
         self.assertFalse(self.app.accounts.status("other-browser")["ready"])
         state = default_state()
         state["config"]["source"] = "grid"
@@ -364,7 +358,7 @@ class DraftTest(unittest.TestCase):
             b"".join(b"data: " + json.dumps(event).encode() + b"\n\n" for event in events)
         )
         strategy = {"type": "chat", "text": "Should I target mid lane?", "useModel": True}
-        with patch("draft_room.web.chatgpt.urlopen", return_value=stream) as network:
+        with patch("draft_room.web.openai_api.urlopen", return_value=stream) as network:
             result = self.app.draft({"state": state, "operation": strategy}, browser)
             self.assertEqual(result["assistantMode"], "OpenAI API")
             self.assertEqual(result["assistant"], "Consider the exposed mid lane.")
@@ -392,7 +386,7 @@ class DraftTest(unittest.TestCase):
             self.app.accounts.set_api_key(browser, "invalid")
         self.assertEqual(self.app.accounts.status(browser)["model"], "gpt-4.1-mini")
         failure = HTTPError("https://api.openai.com/v1/responses", 401, key, None, None)
-        with patch("draft_room.web.chatgpt.urlopen", side_effect=failure):
+        with patch("draft_room.web.openai_api.urlopen", side_effect=failure):
             result = self.app.draft({"state": default_state(), "operation": {
                 "type": "chat", "text": "Which champion should we ban?", "useModel": True,
             }}, browser)
@@ -837,42 +831,3 @@ class DraftTest(unittest.TestCase):
         _, opponent = analytics_history(state, self.catalog, path)
         self.assertEqual(opponent["picks"]["Azir"], 1)
         self.assertEqual(opponent["bans"]["Ekko"], 1)
-
-
-class OAuthTest(unittest.TestCase):
-    def test_signature_validation_with_mocked_provider(self):
-        with tempfile.TemporaryDirectory() as temp:
-            accounts = Accounts(Path(temp) / "registration.json", "http://127.0.0.1:8765")
-            params = dict(parse_qsl(urlsplit(accounts.start("browser")).query))
-            self.assertEqual(params["client_id"], "dynamic_agent_client")
-            self.assertEqual(params["code_challenge_method"], "S256")
-            private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-            numbers = private.public_key().public_numbers()
-
-            def integer64(number):
-                return b64(number.to_bytes((number.bit_length() + 7) // 8, "big"))
-
-            claims = {"aud": "oaiapp_test", "iss": ISSUER, "exp": time.time() + 60,
-                      "sub": "test-account", "nonce": params["nonce"]}
-            encoded = b64(json.dumps({"alg": "RS256", "kid": "test-key"}).encode()) + "." + b64(json.dumps(claims).encode())
-            signature = b64(private.sign(encoded.encode(), padding.PKCS1v15(), hashes.SHA256()))
-            token = {"id_token": f"{encoded}.{signature}", "access_token": "synthetic", "scope": PLAN_SCOPE}
-            keys = {"keys": [{"kid": "test-key", "kty": "RSA", "n": integer64(numbers.n), "e": integer64(numbers.e)}]}
-
-            def provider(url, form=None):
-                if url == TOKEN_URL:
-                    self.assertEqual(form["client_id"], "oaiapp_test")
-                    self.assertEqual(form["redirect_uri"], "http://127.0.0.1:8765/auth/callback")
-                    return token
-                return keys
-
-            callback = {"state": params["state"], "client_id": "oaiapp_test", "code": "test-code"}
-            with patch("draft_room.web.chatgpt.read_json", side_effect=provider):
-                with self.assertRaises(AccountError):
-                    accounts.complete("other-browser", callback)
-                browser = accounts.complete("browser", callback)
-                self.assertTrue(accounts.status(browser)["plan"])
-                with self.assertRaises(AccountError):
-                    accounts.complete("browser", callback)
-            self.assertNotIn("synthetic", accounts.path.read_text(encoding="utf-8"))
-

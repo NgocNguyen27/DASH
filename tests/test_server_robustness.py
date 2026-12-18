@@ -20,6 +20,9 @@ class StubLibrary:
 
 class StubApp:
     library = StubLibrary()
+    secure = False
+    frame_ancestors = ""
+    trust_proxy = False
 
     def draft(self, data, browser):
         raise IndexError("list index out of range")
@@ -36,6 +39,7 @@ class HandlerErrorTests(unittest.TestCase):
         self.server.app = StubApp()
         self.server.app.origin = f"http://127.0.0.1:{port}"
         self.server.app.host = f"127.0.0.1:{port}"
+        self.server.app.hosts = {self.server.app.host}
         thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         thread.start()
         self.addCleanup(self.server.shutdown)
@@ -59,6 +63,100 @@ class HandlerErrorTests(unittest.TestCase):
         status, body = self.post("/api/series/analysis", {"id": "x", "revision": 0})
         self.assertEqual(status, 409)
         self.assertIs(body["superseded"], True)
+
+
+class HostedServerTests(unittest.TestCase):
+    """A hosted app behind a TLS reverse proxy, with one provisioned account."""
+
+    def serve(self, origin, **options):
+        directory = tempfile.TemporaryDirectory()
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        server.app = App(origin, True, root, root / "no-grid.sqlite3", state=root / "state", **options)
+        server.app.library.set_password("Coach", "practice-password")
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        self.addCleanup(server.shutdown)
+        return server
+
+    def request(self, server, method, path, body=None, headers=None):
+        conn = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+        self.addCleanup(conn.close)
+        headers = {"Host": "ledar.example.com", **(headers or {})}
+        payload = None
+        if body is not None:
+            payload = json.dumps(body).encode()
+            headers = {"Content-Type": "application/json", "Origin": server.app.origin, **headers}
+        conn.request(method, path, payload, headers)
+        response = conn.getresponse()
+        return response, json.loads(response.read() or b"null")
+
+    def login(self, server, password, client="203.0.113.7"):
+        return self.request(server, "POST", "/api/account/login", {"username": "Coach", "password": password},
+                            {"X-Forwarded-For": f"198.51.100.1, {client}"})
+
+    def test_state_lives_apart_from_data_and_cookies_are_secure(self):
+        server = self.serve("https://ledar.example.com", trust_proxy=True)
+        self.assertTrue((Path(server.app.library.path).parent.name == "state"))
+        response, body = self.login(server, "practice-password")
+        self.assertEqual(response.status, 200)
+        self.assertEqual(body["user"], "Coach")
+        cookie = response.getheader("Set-Cookie")
+        self.assertIn("Secure", cookie)
+        self.assertIn("SameSite=Lax", cookie)
+        self.assertIn("max-age=", response.getheader("Strict-Transport-Security"))
+        self.assertIn("frame-ancestors 'none'", response.getheader("Content-Security-Policy"))
+
+    def test_embedding_uses_partitioned_cookies_and_allows_the_parent(self):
+        server = self.serve("https://ledar.example.com", trust_proxy=True, frame_ancestors="https://huggingface.co")
+        response, _ = self.login(server, "practice-password")
+        cookie = response.getheader("Set-Cookie")
+        self.assertIn("SameSite=None", cookie)
+        self.assertIn("Partitioned", cookie)
+        self.assertIn("Secure", cookie)
+        self.assertIn("frame-ancestors https://huggingface.co;", response.getheader("Content-Security-Policy"))
+
+    def test_unknown_hosts_and_origins_are_rejected(self):
+        server = self.serve("https://ledar.example.com")
+        response, _ = self.request(server, "GET", "/api/account", headers={"Host": "evil.example"})
+        self.assertEqual(response.status, 403)
+        response, _ = self.request(server, "POST", "/api/account/login", {"username": "Coach", "password": "x" * 8},
+                                   {"Origin": "https://evil.example"})
+        self.assertEqual(response.status, 403)
+        # Without trust_proxy the forwarded host header is ignored.
+        response, _ = self.request(server, "GET", "/api/account",
+                                   headers={"Host": "internal:7860", "X-Forwarded-Host": "ledar.example.com"})
+        self.assertEqual(response.status, 403)
+        proxied = self.serve("https://ledar.example.com", trust_proxy=True)
+        response, _ = self.request(proxied, "GET", "/api/account",
+                                   headers={"Host": "internal:7860", "X-Forwarded-Host": "ledar.example.com"})
+        self.assertEqual(response.status, 200)
+
+    def test_repeated_failed_sign_ins_are_slowed_down(self):
+        server = self.serve("https://ledar.example.com", trust_proxy=True)
+        for _ in range(8):
+            response, _ = self.login(server, "wrong-password")
+            self.assertEqual(response.status, 401)
+        response, body = self.login(server, "practice-password")
+        self.assertEqual(response.status, 429)
+        self.assertIn("Too many sign-in attempts", body["error"])
+        server.app.logins.window = 0
+        response, _ = self.login(server, "practice-password")
+        self.assertEqual(response.status, 200)
+
+    def test_client_limit_applies_across_usernames(self):
+        server = self.serve("https://ledar.example.com", trust_proxy=True)
+        server.app.logins.limits["client"] = 3
+        for name in ("alpha", "bravo", "charlie"):
+            response, _ = self.request(server, "POST", "/api/account/login", {"username": name, "password": "x" * 8},
+                                       {"X-Forwarded-For": "203.0.113.9"})
+            self.assertEqual(response.status, 401)
+        response, _ = self.login(server, "practice-password", client="203.0.113.9")
+        self.assertEqual(response.status, 429)
+        response, _ = self.login(server, "practice-password", client="203.0.113.10")
+        self.assertEqual(response.status, 200)
 
 
 class AnalysisQueueTests(unittest.TestCase):

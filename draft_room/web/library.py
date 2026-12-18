@@ -104,6 +104,10 @@ class Library:
             """, (name, salt, digest))
             conn.execute("DELETE FROM sessions WHERE username = ?", (name,))
 
+    def usernames(self):
+        with closing(self.connect()) as conn:
+            return [row["username"] for row in conn.execute("SELECT username FROM users ORDER BY username COLLATE NOCASE")]
+
     def authenticate(self, name, password):
         name = name.strip() if isinstance(name, str) else ""
         if not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", name) or not isinstance(password, str) or not 8 <= len(password) <= 128:
