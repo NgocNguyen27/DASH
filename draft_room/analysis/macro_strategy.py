@@ -6,7 +6,7 @@ from draft_room.analysis.draft_strategy import (
     DIVE, HYPERCARRY, PEEL, POKE, SIDE_PRESSURE, composition_profile,
 )
 from draft_room.analysis.execution import game_plan
-from draft_room.analysis.game_patterns import analyze_patterns, newest, newest_first
+from draft_room.analysis.game_patterns import analyze_patterns, newest, newest_first, span_text
 from draft_room.domain.champions import ENGAGE, FRONTLINE, ROLES
 
 ARCHETYPES = {
@@ -81,14 +81,32 @@ OPPONENT_ACTIONS = {
                   "Track stacked waves and missing players. Hold vision around the lane entrances and get cover before the wave hits."),
 }
 
+CORES = ({"Bot", "Support"}, {"Mid", "Jungle"})
+
+
+def season(patch):
+    try:
+        return int(str(patch).split(".")[0])
+    except (TypeError, ValueError):
+        return None
+
+
 def comparable_drafts(archive, picks, plan, catalog, *, ordered=None):
-    """Pass ordered (the archive newest first) to reuse one sort across calls."""
+    """Pass ordered (the archive newest first) to reuse one sort across calls.
+
+    Drafts come from this season or the last one. Two-swap drafts must keep a core intact (bot duo or
+    mid and jungle), since a draft with both cores changed plays differently.
+    """
     current = {role: champion for champion, role in plan.items()}
     tiers = [[], [], []]
     current_picks = set(picks)
-    for row in sorted(archive, key=newest, reverse=True) if ordered is None else ordered:
+    rows = sorted(archive, key=newest, reverse=True) if ordered is None else ordered
+    latest = next((value for row in rows if (value := season(row.get("patch"))) is not None), None)
+    for row in rows:
         swaps = len(current_picks - set(row["picks"]))
         if swaps > 2:
+            continue
+        if latest is not None and (value := season(row.get("patch"))) is not None and value < latest - 1:
             continue
         changes = []
         if swaps:
@@ -105,7 +123,8 @@ def comparable_drafts(archive, picks, plan, catalog, *, ordered=None):
                 changes.append({"role": role, "current": catalog.name(champ), "historical": catalog.name(past),
                                 "archetype": archetype})
             else:
-                if len(changes) == swaps:
+                changed = {change["role"] for change in changes}
+                if len(changes) == swaps and (swaps < 2 or any(not core & changed for core in CORES)):
                     tiers[swaps].append((row, changes))
             continue
         if not current or not row.get("roles") or current == row["roles"]:
@@ -118,6 +137,7 @@ def comparable_drafts(archive, picks, plan, catalog, *, ordered=None):
 
 def summarize(matches):
     return {"matches": len(matches), "wins": sum(row["win"] for row, _ in matches),
+            "span": span_text([row for row, _ in matches]),
             "exact": sum(len(changes) == 0 for _, changes in matches),
             "oneSwap": sum(len(changes) == 1 for _, changes in matches),
             "twoSwaps": sum(len(changes) == 2 for _, changes in matches)}
@@ -143,6 +163,8 @@ def evidence_card(primary, comparison, pattern, group, opposing):
     counter_label = "losses" if group.endswith("wins") else "wins"
     other_count = f" · {opposite_hits}/{len(counter)} {counter_label}" if counter else ""
     item = {"title": title, "action": action, "metric": pattern.metric, "observation": pattern.observation,
+            # Wins and losses also differ in team strength and patch; these are associations, not causes.
+            "correlational": True,
             "evidence": main_count + other_count, "repeated": repeated,
             "example": {"game": row["game"], "team": row["team"], "opponent": row["opponent"],
                         "day": row["day"], "patch": row["patch"], "changes": changes,
@@ -162,7 +184,24 @@ def recommendations(primary, comparison, patterns, group, *, opposing=False):
     return list(repeated.values())[:2] or [item for _, item in candidates[:1]]
 
 
-def analyze_macro(archive, ours, opponents, our_plan, their_plan, catalog, source, teams=("", "")):
+# Reference-game metrics that speak about one of our lanes.
+LANE_OF_METRIC = {"topGold": "Top", "botGold": "Bot", "botKill": "Bot", "botDeath": "Bot", "botJungleKill": "Bot"}
+
+
+def reconcile(patterns, wins, losses):
+    """Flag reference cards that contradict a lane verdict with more direct evidence."""
+    if not patterns:
+        return
+    lanes = {card["lane"]: card for card in patterns["lanes"] if card.get("planEligible")}
+    for items, contradicts in ((wins, "disadvantage"), (losses, "advantage")):
+        for item in items:
+            card = lanes.get(LANE_OF_METRIC.get(item["metric"]))
+            if card and card["verdict"] == contradicts:
+                item["conflict"] = (f"The {card['label'].lower()} matchup ({card['games']} direct games) points the "
+                                    "other way and has more direct evidence.")
+
+
+def analyze_macro(archive, ours, opponents, our_plan, their_plan, catalog, source, teams=("", ""), side=None):
     ordered = newest_first(archive) if archive else []
     own = comparable_drafts(archive or [], ours, our_plan, catalog, ordered=ordered)
     rival = comparable_drafts(archive or [], opponents, their_plan, catalog, ordered=ordered)
@@ -170,11 +209,14 @@ def analyze_macro(archive, ours, opponents, our_plan, their_plan, catalog, sourc
     losses = [entry for entry in own if not entry[0]["win"]]
     rival_wins = [entry for entry in rival if entry[0]["win"]]
     rival_losses = [entry for entry in rival if not entry[0]["win"]]
-    patterns = analyze_patterns(archive, our_plan, their_plan, catalog, teams) if archive else None
+    patterns = analyze_patterns(archive, our_plan, their_plan, catalog, teams, side) if archive else None
+    win_cards = recommendations(wins, losses, WIN_PATTERNS, "wins")
+    loss_cards = recommendations(losses, wins, LOSS_PATTERNS, "losses")
+    reconcile(patterns, win_cards, loss_cards)
     return {"source": "grid" if archive is not None else "missing",
             "ours": summarize(own), "opponent": summarize(rival),
-            "wins": recommendations(wins, losses, WIN_PATTERNS, "wins"),
-            "losses": recommendations(losses, wins, LOSS_PATTERNS, "losses"),
+            "wins": win_cards,
+            "losses": loss_cards,
             "warnings": recommendations(rival_wins or rival, rival_losses if rival_wins else [], WIN_PATTERNS,
                                         "opponent wins" if rival_wins else "opponent games", opposing=True),
             "composition": game_plan(ours, opponents, our_plan, their_plan, catalog),

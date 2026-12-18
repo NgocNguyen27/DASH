@@ -339,7 +339,9 @@ dialog::backdrop{background:#040817b8;backdrop-filter:blur(7px)}
   .game-plan{padding:10px}
   .game-plan-head{flex-wrap:wrap}
   .game-plan-open{width:100%}
-  .plan-tabs{flex-wrap:nowrap;overflow-x:auto}
+  .plan-tabs{flex-wrap:nowrap;overflow-x:auto;border-bottom:0;
+    background:linear-gradient(var(--stroke),var(--stroke)) bottom / 100% 1px no-repeat}
+  .plan-tabs button{margin-bottom:0}
   .team{padding:7px}
   .team-label{display:grid;grid-template-columns:minmax(0,1fr);gap:4px}
   .team-label h2{font-size:.83rem}
@@ -1581,3 +1583,30 @@ body { caret-color: transparent; }
 .plan-card[data-quiet=true] { opacity: .78; }
 .plan-card[data-quiet=true] h4 { font-weight: 600; }
 .plan-headline strong .confidence-chip { margin: 0 0 0 8px; vertical-align: 2px; }
+
+#gamePlanDialog .dialog-head { flex-wrap: wrap; gap: 8px; }
+.plan-export { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-inline-start: auto; }
+.plan-export .button { white-space: nowrap; }
+.plan-tabs { flex-shrink: 0; }
+.plan-tabs button { flex: none; }
+.early-timeline { display: grid; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.early-timeline li { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 10px;
+  padding: 10px; border: 1px solid var(--stroke); border-radius: 10px; background: #ffffff06; }
+.early-time { align-self: start; padding: 2px 6px; border: 1px solid var(--stroke); border-radius: 6px;
+  color: var(--gold); font-size: .78rem; font-variant-numeric: tabular-nums; }
+.early-body h4 { margin: 0 0 5px; }
+.early-sides { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px; }
+.early-sides p { margin: 0; padding-inline-start: 7px; border-inline-start: 2px solid var(--blue); color: var(--sub); }
+.early-sides p[data-side=theirs] { border-color: var(--red); }
+.early-body .plan-scope { margin: 6px 0 0; }
+.lane-players, .macro-caveat { color: var(--sub); font-size: .8rem; }
+.macro-conflict { padding-inline-start: 8px; border-inline-start: 2px solid var(--gold); color: var(--gold); }
+
+@media (max-width: 560px) {
+  #gamePlanDialog .dialog-head { display: grid; grid-template-columns: max-content minmax(0, 1fr) auto; }
+  #gamePlanDialog .dialog-head > :first-child { grid-column: 1 / 3; min-width: 0; }
+  .plan-export { display: contents; }
+  .plan-export .button { padding-inline: 9px; justify-self: start; }
+  .plan-export .close-dialog { grid-column: 3; grid-row: 1; justify-self: end; }
+  .early-sides { grid-template-columns: minmax(0, 1fr); }
+}

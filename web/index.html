@@ -269,7 +269,11 @@
   <dialog id="gamePlanDialog" aria-labelledby="gamePlanDialogTitle">
     <div class="dialog-head">
       <div><h2 id="gamePlanDialogTitle">Game plan</h2><p id="gamePlanSubtitle"></p></div>
-      <button type="button" class="button ghost close-dialog" aria-label="Close game plan">×</button>
+      <div class="plan-export">
+        <button type="button" id="copyBriefing" class="button subtle">Copy briefing</button>
+        <button type="button" id="downloadBriefing" class="button subtle">Download</button>
+        <button type="button" class="button ghost close-dialog" aria-label="Close game plan">×</button>
+      </div>
     </div>
     <div id="gamePlanHeadline" class="plan-headline"></div>
     <div id="gamePlanTabs" class="plan-tabs" role="tablist" aria-label="Game plan categories"></div>

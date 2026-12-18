@@ -1,8 +1,9 @@
-import {$, champName, escapeHtml, ui} from "./shared.mjs";
+import {$, champName, escapeHtml, showNotice, ui} from "./shared.mjs";
 import {closePopover, highlight, openPopover, popoverOpen, renderRift, resetRift, riftMarkup} from "./rift.mjs";
 
 const TABS = [
   ["ours", "Our comp plan"],
+  ["early", "Early game"],
   ["counter", "Counter their comp"],
   ["lanes", "Lane matchups"],
   ["vision", "Vision & objectives"],
@@ -17,7 +18,7 @@ function matchSummary(scout) {
     .filter(([n]) => n).map(([n, label]) => n + " " + label).join(" · ");
   const losses = scout.matches - scout.wins;
   return scout.wins + (scout.wins === 1 ? " win / " : " wins / ")
-    + losses + (losses === 1 ? " loss · " : " losses · ") + counts;
+    + losses + (losses === 1 ? " loss · " : " losses · ") + counts + (scout.span ? " · " + scout.span : "");
 }
 
 function exampleDetails(example, laneOnly = false) {
@@ -39,6 +40,7 @@ function group(title, rows, empty, color) {
     + '<h4>' + escapeHtml(row.title) + '</h4><p>' + escapeHtml(row.action) + '</p>'
     + '<p class="macro-evidence"><span>' + (row.repeated ? "Observed pattern" : "Historical example")
     + '</span> ' + escapeHtml(row.observation + " · " + row.evidence) + '</p>'
+    + (row.conflict ? '<p class="macro-conflict">' + escapeHtml(row.conflict) + "</p>" : "")
     + exampleDetails(row.example) + '</article>').join("");
   return '<section class="macro-group" data-tone="' + color + '"><h3>' + title + "</h3>"
     + (notes || '<p class="sample">' + empty + "</p>") + "</section>";
@@ -97,8 +99,13 @@ function laneInner(lane) {
   const position = 50 - Math.max(-3, Math.min(3, lane.edge || 0)) / 3 * 50;
   const notes = (lane.notes || []).map(line => "<li>" + escapeHtml(line) + "</li>").join("");
   const record = lane.wins != null ? " · " + lane.wins + "–" + (lane.games - lane.wins) + " record" : "";
+  const role = lane.lane === "Mid" ? "Mid" : lane.lane;
+  const names = plan.macro?.patterns?.names || {};
+  const players = [names.ours?.[role], names.theirs?.[role]];
   return '<div class="lane-versus"><strong>' + escapeHtml(lane.ours) + "</strong><span>vs</span><strong>"
     + escapeHtml(lane.theirs) + "</strong></div>"
+    + (players.some(Boolean) ? '<p class="lane-players">' + escapeHtml((players[0] || "?") + " vs " + (players[1] || "?"))
+      + "</p>" : "")
     + '<div class="lane-meter" role="img" aria-label="' + escapeHtml(VERDICTS[lane.verdict] || "") + ' for us"'
     + ' data-position="' + position + '"><span class="lane-meter-fill"></span><span class="lane-meter-mark"></span></div>'
     + '<p class="plan-scope">' + confidenceChip(lane) + escapeHtml(lane.scope + record) + "</p>"
@@ -147,8 +154,11 @@ function compositionCard(macro, opposing) {
 function earlyJungleNotes() {
   const {state, finished, analysis} = ui.result;
   const side = finished ? state.games.at(-1)?.side : state.config.side;
+  // Don't tell a jungler to path away from a lane the matchup evidence says is losing.
+  const losing = new Set((analysis.macroStrategy?.patterns?.lanes || [])
+    .filter(lane => lane.planEligible && lane.verdict === "disadvantage").map(lane => lane.lane));
   return Object.entries(analysis.lanes?.[side] || {})
-    .filter(([, lane]) => lane.lowSupport)
+    .filter(([, lane]) => lane.lowSupport && !losing.has(lane.role === "Support" ? "Bot" : lane.role))
     .map(([id, lane]) => ({
       title: lane.role + " · " + champName(id),
       action: "Consider pathing away early if the lane matchup and enemy dive threat allow it.",
@@ -184,22 +194,124 @@ function tabContent(macro, tab) {
         + patterns.lanes.map(laneSpotCard).join("") + "</div>"
       : '<p class="sample">' + escapeHtml(missing) + "</p>";
   }
+  if (tab === "early") return earlyGame(patterns, missing);
   if (tab === "vision") {
     const rows = patterns?.vision || [];
     return section("Opponent vision and objectives", rows.filter(row => row.tone === "enemy"), missing)
       + section("Our vision and objectives", rows.filter(row => row.tone !== "enemy"), missing);
   }
   if (macro.source !== "grid") return '<p class="sample">' + escapeHtml(missing) + "</p>";
-  return '<div class="macro-samples"><p><strong>Our comp</strong> ' + escapeHtml(matchSummary(macro.ours))
+  return '<p class="sample macro-caveat">Comparable drafts show historical associations. '
+    + "Team strength and patch can influence those results.</p>"
+    + '<div class="macro-samples"><p><strong>Our comp</strong> ' + escapeHtml(matchSummary(macro.ours))
     + '</p><p><strong>Opponent comp</strong> ' + escapeHtml(matchSummary(macro.opponent)) + "</p></div>"
     + group("Reuse from wins", macro.wins, "No clear signal from comparable wins.", "gain")
     + group("Watch from losses", macro.losses, "No clear signal from comparable losses.", "risk")
     + group("Opponent scouting", macro.warnings, "No clear signal from comparable opponent games.", "enemy");
 }
 
+function earlyGame(patterns, missing) {
+  const steps = patterns?.timeline || [];
+  if (!steps.length) return '<p class="sample">' + escapeHtml(patterns ? "No early-game signals for these teams yet. "
+    + "Rebuild the GRID macro data to add first blood, clears, ganks and resets." : missing) + "</p>";
+  const {team, opponent} = ui.result.state.config;
+  return '<p class="sample">The first 15 minutes for both teams from their recent games. Times are medians.</p>'
+    + '<ol class="early-timeline">' + steps.map(step => '<li><span class="early-time">~' + clockText(step.at) + "</span>"
+      + '<div class="early-body"><h4>' + escapeHtml(step.label) + "</h4>"
+      + '<div class="early-sides"><p data-side="ours"><strong>' + escapeHtml(team) + "</strong> "
+      + escapeHtml(step.ours || "No clear pattern") + '</p><p data-side="theirs"><strong>' + escapeHtml(opponent)
+      + "</strong> " + escapeHtml(step.theirs || "No clear pattern") + "</p></div>"
+      + (step.note ? '<p class="plan-scope">' + escapeHtml(step.note) + "</p>" : "") + "</div></li>").join("")
+    + "</ol>";
+}
+
+function clockText(seconds) {
+  const value = Math.max(0, Math.round(seconds || 0));
+  return Math.floor(value / 60) + ":" + String(value % 60).padStart(2, "0");
+}
+
+// Plain-text briefing for the coaching room: copy to the clipboard or download as a file.
+function briefing(macro) {
+  const {team, opponent} = ui.result.state.config;
+  const patterns = macro.patterns || {};
+  const lines = ["LeDAR game plan · " + team + " vs " + opponent, ""];
+  const chip = row => row?.confidence ? " [" + row.confidence + " sample, " + row.games + " games]" : "";
+  lines.push("FOCUS: " + headline(macro) + (patterns.headline ? chip(patterns.headlineSample) : " (composition rule of thumb)"));
+  for (const call of patterns.calls || []) lines.push("  - " + call.text + chip(call));
+  if ((patterns.timeline || []).length) {
+    lines.push("", "EARLY GAME");
+    for (const step of patterns.timeline) {
+      lines.push("  ~" + clockText(step.at) + " " + step.label + ": " + team + " · " + (step.ours || "no clear pattern")
+        + " | " + opponent + " · " + (step.theirs || "no clear pattern"));
+    }
+  }
+  if ((patterns.lanes || []).length) {
+    lines.push("", "LANES");
+    for (const lane of patterns.lanes) {
+      lines.push("  " + lane.label + ": " + lane.ours + " vs " + lane.theirs + " · " + (VERDICTS[lane.verdict] || lane.verdict)
+        + " · " + lane.scope);
+    }
+  }
+  for (const [title, rows] of [["OUR PLAN", patterns.plan], ["COUNTER THEIR COMP", patterns.counter],
+    ["VISION AND OBJECTIVES", (patterns.vision || []).filter(row => !row.quiet)]]) {
+    if (!(rows || []).length) continue;
+    lines.push("", title);
+    for (const row of rows) lines.push("  - " + row.title + ": " + row.action + chip(row));
+  }
+  const reference = [...macro.wins, ...macro.losses, ...macro.warnings];
+  if (reference.length) {
+    lines.push("", "REFERENCE GAMES (historical associations)");
+    for (const row of reference) lines.push("  - " + row.title + ": " + row.evidence + (row.conflict ? " · " + row.conflict : ""));
+  }
+  lines.push("", "COMPOSITION (rule of thumb): " + macro.composition.title + " · " + macro.composition.plan);
+  return lines.join("\n");
+}
+
+async function copyBriefing() {
+  if (!plan.macro) return;
+  const text = briefing(plan.macro);
+  try {
+    await navigator.clipboard.writeText(text);
+  } catch {
+    const area = Object.assign(document.createElement("textarea"), {value: text});
+    const focused = document.activeElement;
+    $("#gamePlanDialog").append(area);
+    area.select();
+    let copied = false;
+    try {
+      copied = document.execCommand("copy");
+    } catch {
+      // The browser can disallow both clipboard methods.
+    } finally {
+      area.remove();
+      focused?.focus();
+    }
+    if (!copied) {
+      showNotice("Clipboard access is unavailable. Use Download to save the briefing.");
+      return;
+    }
+  }
+  showNotice("Briefing copied.", "info");
+}
+
+function downloadBriefing() {
+  if (!plan.macro) return;
+  const {team, opponent} = ui.result.state.config;
+  const slug = (team + "-vs-" + opponent).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+  const link = Object.assign(document.createElement("a"), {
+    href: URL.createObjectURL(new Blob([briefing(plan.macro)], {type: "text/plain"})),
+    download: "ledar-game-plan-" + slug + ".txt",
+  });
+  document.body.append(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+}
+
 function tabCount(macro, tab) {
   const patterns = macro.patterns || {};
-  return {ours: (patterns.plan || []).length + earlyJungleNotes().length + 2, counter: (patterns.counter || []).length + 1,
+  return {ours: (patterns.plan || []).length + earlyJungleNotes().length + 2, early: (patterns.timeline || []).length,
+    counter: (patterns.counter || []).length + 1,
     lanes: (patterns.lanes || []).length, vision: (patterns.vision || []).length,
     history: macro.wins.length + macro.losses.length + macro.warnings.length}[tab];
 }
@@ -360,6 +472,8 @@ export function bindGamePlan() {
   const dialog = $("#gamePlanDialog");
   const panel = $("#gamePlan");
   bindRift(dialog);
+  $("#copyBriefing").addEventListener("click", copyBriefing);
+  $("#downloadBriefing").addEventListener("click", downloadBriefing);
   panel.addEventListener("click", () => {
     if (!plan.macro || dialog.open) return;
     renderPlan(plan.macro);

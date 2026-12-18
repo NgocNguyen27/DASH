@@ -34,7 +34,7 @@ def main():
                                      {cid:role for role,cid in roles.items()}, Names)
             counts["sides with references"] += bool(refs)
             counts["sides with >=3 references"] += len(refs)>=3
-            js,scope = scoped(train,side["team"],lambda r:r["roles"]["Jungle"]==roles["Jungle"],
+            js,scope,_ = scoped(train,side["team"],lambda r:r["roles"]["Jungle"]==roles["Jungle"],
                               lambda r:r["profile"].get("jungle"))
             counts["jungle scope",scope]+=1
             if js:

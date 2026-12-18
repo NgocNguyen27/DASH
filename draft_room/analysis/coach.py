@@ -917,7 +917,7 @@ def analyze(state, catalog, db_path, model=None, scouting_data=None, policies=No
         our_plan = next(iter(ally_roles.plans(ours)), {})
         their_plan = next(iter(enemy_roles.plans(theirs)), {})
         macro = analyze_macro(archive, ours, theirs, our_plan, their_plan, catalog, config["source"],
-                              (config["team"], config["opponent"]))
+                              (config["team"], config["opponent"]), side)
     previews(state, next_us, options, catalog, home, enemy, role_data, enemy_roles)
     prediction = predictions(opponent, next_opponent, opponent_options, forecast, catalog, home, enemy,
                              role_data) if next_opponent else None

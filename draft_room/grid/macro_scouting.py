@@ -19,25 +19,38 @@ from draft_room.grid.lane_scouting import resolve_rosters
 from draft_room.paths import GRID_DB, RUNTIME
 
 MACRO_FILE = "grid-macro-scouting.json"
-VERSION = 2
+VERSION = 3
 EARLY_END = 12 * 60
 GOLD_END = 15 * 60
 GOLD_START = GOLD_END - 45
 TEN = 10 * 60
 TEN_START = TEN - 45
 TRACK_STEP = 5
+PLATE_END = 14 * 60
+DRAGON_TYPES = ("infernal", "ocean", "cloud", "mountain", "hextech", "chemtech", "elder")
 GAME_BOUNDARIES = {"series-started-game", "game-started-gameClock", "series-ended-game"}
-EVENTS = GAME_BOUNDARIES | {
+# GRID also emits numbered objectives for inner turrets after 14:00. Only read outer-turret objectives.
+PLATE = re.compile(r"(player|team)-completed-destroyTurretPlate(Top|Mid|Bot)(\d?)$")
+PLATE_KINDS = {f"{who}-completed-destroyTurretPlate{lane}{tier}" for who in ("player", "team")
+               for lane in ("Top", "Mid", "Bot") for tier in ("", "1")}
+# Kinds that only matter before 15:00, so late lines are not parsed for them.
+EARLY_KINDS = PLATE_KINDS | {"player-completed-increaseLevel"}
+OBJECTIVE_KINDS = {f"player-completed-slay{kind.title()}Drake" for kind in DRAGON_TYPES} | {
+    "player-completed-slayElderDragon", "player-completed-slayBaron", "player-killed-ATierNPC",
+    "player-killed-STierNPC"}
+ATAKHAN = r"player-completed-slay\w*Atakhan"
+EVENTS = GAME_BOUNDARIES | EARLY_KINDS | OBJECTIVE_KINDS | {
     "grid-started-feed", "player-killed-player", "player-destroyed-tower", "team-destroyed-tower",
     "player-completed-slayDragon", "player-completed-slayVoidGrub", "player-completed-slayRiftHerald",
     "player-killed-BTierNPC", "player-purchased-item", "player-!purchased-item",
 }
 NEAR_FIFTEEN = re.compile(r'"currentSeconds"\s*:\s*(?:85[5-9]|8[6-9]\d|900)(?=[,.}\s])')
-EVENT_LINE = re.compile("|".join(re.escape(json.dumps(kind)) for kind in sorted(EVENTS)))
-# Lines whose every clock is past GOLD_END are parsed only for events that still count then: purchases, scuttles
-# and player snapshots stop at GOLD_END. EARLY_CLOCK is a superset (900.5 also matches).
+EVENT_LINE = re.compile("|".join([re.escape(json.dumps(kind)) for kind in sorted(EVENTS)] + [f'"{ATAKHAN}"']))
+# Lines whose every clock is past GOLD_END are parsed only for events that still count then: purchases, scuttles,
+# level-ups, plates and player snapshots stop at GOLD_END. EARLY_CLOCK is a superset (900.5 also matches).
 LATE_EVENT = re.compile(r'"type"\s*:\s*"(?:%s)"' % "|".join(
-    re.escape(kind) for kind in sorted(EVENTS - {"player-purchased-item", "player-killed-BTierNPC"})))
+    [re.escape(kind) for kind in sorted(EVENTS - EARLY_KINDS - {"player-purchased-item", "player-killed-BTierNPC"})]
+    + [ATAKHAN]))
 EARLY_CLOCK = re.compile(r'"currentSeconds"\s*:\s*(?:-|(?:900|[1-8]\d\d|\d\d?)(?!\d))')
 OUTER_TURRETS = {f"{side}-turret-{role}-1": side for side in ("blue", "red") for role in ("top", "mid", "bot")}
 TURRET_LANES = {"top": "Top", "mid": "Mid", "bot": "Bot"}
@@ -46,6 +59,7 @@ CONTROL_WARD = "Control Ward"
 RIVER = 14800
 LANE_ROLES = ("Top", "Mid", "Bot")
 GANK_RANGE = 2000
+STRICT_GANK_RANGE = 1500
 VISIT_GAP = 30
 
 
@@ -97,6 +111,14 @@ class GameEvents:
     firsts: dict = field(default_factory=dict)
     scuttles: list = field(default_factory=list)
     dead: set = field(default_factory=set)
+    deaths: dict = field(default_factory=lambda: defaultdict(set))
+    names: dict = field(default_factory=dict)
+    fights: list = field(default_factory=list)
+    untimed_kill: bool = False
+    levels: dict = field(default_factory=lambda: defaultdict(dict))
+    level_ups: dict = field(default_factory=lambda: defaultdict(int))
+    plates: list = field(default_factory=list)
+    objective_log: list = field(default_factory=list)
 
 
 def position(row):
@@ -149,7 +171,10 @@ def record_players(record, game, second, players):
             pid = str(player.get("id"))
             if pid not in players:
                 continue
+            remember_name(record, player.get("name"), pid)
             if player.get("alive") is False:
+                if pid not in record.dead and not any(0 <= second - at <= 45 for at in record.deaths.get(pid, ())):
+                    record.deaths[pid].add(second)
                 record.dead.add(pid)
             elif player.get("alive") is True:
                 record.dead.discard(pid)
@@ -166,6 +191,84 @@ def record_players(record, game, second, players):
                     record.item_names[str(item.get("id"))] = name
                     if name in TRINKETS:
                         record.trinkets[pid] = second, name
+
+
+def remember_name(record, name, pid):
+    if isinstance(name, str) and (name := name.strip()):
+        record.names.setdefault(pid, name)
+
+
+def team_side(game, team_id, players):
+    """Map a team id to its side through the side field or the sides of its players."""
+    for team in game.get("teams", ()):
+        if str(team.get("id")) != team_id:
+            continue
+        if team.get("side") in ("blue", "red"):
+            return team["side"]
+        for player in team.get("players", ()):
+            if side := players.get(str(player.get("id"))):
+                return side
+    return None
+
+
+def objective_kind(kind, target):
+    """Classify an objective event as (timeline kind, source), or None for anything else."""
+    if kind in ("player-killed-ATierNPC", "player-killed-STierNPC"):
+        name, source = target, "npc"
+    elif kind.startswith("player-completed-slay"):
+        name, source = kind[len("player-completed-slay"):], "slay"
+    else:
+        return None
+    name = name.lower()
+    if name.endswith(("drake", "dragon")):
+        dragon = re.sub(r"(drake|dragon)$", "", name)
+        return "dragon:" + (dragon if dragon in DRAGON_TYPES else "unknown"), source
+    for prefix, label in (("voidgrub", "grub"), ("riftherald", "herald"), ("baron", "baron")):
+        if name.startswith(prefix):
+            return label, source
+    if name.endswith("atakhan"):
+        return "atakhan", source
+    return None
+
+
+def record_signals(record, event, kind, game, second, players):
+    """Record names, fights from 0:00, level-ups, plates and the objective log."""
+    actor = event.get("actor") or {}
+    actor_id = str(actor.get("id"))
+    if actor_id in players:
+        remember_name(record, (actor.get("state") or {}).get("name"), actor_id)
+    if kind == "player-killed-player":
+        target = event.get("target") or {}
+        victim = str(target.get("id"))
+        if victim in players:
+            remember_name(record, (target.get("state") or {}).get("name"), victim)
+            record.deaths[victim].add(second)
+        sides = players.get(actor_id), players.get(victim)
+        if all(sides) and sides[0] != sides[1]:
+            point = event_position(event, "target")
+            record.fights.append((second, actor_id, victim, *sides, map_zone(*point)[0] if point else None))
+    elif kind == "player-completed-increaseLevel":
+        if actor_id not in players:
+            return
+        count = next((goal["completionCount"] for snapshot in (actor.get("state"), actor.get("stateDelta"))
+                      for goal in ((snapshot or {}).get("game") or {}).get("objectives") or ()
+                      if goal.get("id") == "increaseLevel" and isinstance(goal.get("completionCount"), int)),
+                     record.level_ups[actor_id] + 1)
+        record.level_ups[actor_id] = max(record.level_ups[actor_id], count)
+        record.levels[actor_id].setdefault(count + 1, second)
+    elif match := PLATE.match(kind):
+        who, lane, tier = match.groups()
+        if tier not in ("", "1") or second >= PLATE_END:
+            return
+        side = players.get(actor_id) if who == "player" else team_side(game, actor_id, players)
+        if side:
+            plate = second, who, actor_id, side, lane
+            if plate not in record.plates:
+                record.plates.append(plate)
+    elif objective := objective_kind(kind, str((event.get("target") or {}).get("id"))):
+        side = players.get(actor_id) or (actor.get("state") or {}).get("side")
+        if side in ("blue", "red"):
+            record.objective_log.append((second, *objective, side))
 
 
 def read_feed(path, targets):
@@ -190,7 +293,8 @@ def read_feed(path, targets):
                     second = (game.get("clock") or {}).get("currentSeconds")
                     if not isinstance(second, (int, float)):
                         if kind == "player-killed-player":
-                            results.setdefault(key, GameEvents()).missing_kill_position = True
+                            record = results.setdefault(key, GameEvents())
+                            record.missing_kill_position = record.untimed_kill = True
                         continue
                     if (record := results.get(key)) is None:
                         record = results[key] = GameEvents()
@@ -227,6 +331,8 @@ def read_feed(path, targets):
                             if bought[index][1] == target:
                                 del bought[index]
                                 break
+                    if second >= 0 and (not record.ended or kind == "series-ended-game"):
+                        record_signals(record, event, kind, game, second, players)
                     record_players(record, game, second, players)
                     if GOLD_START <= second <= GOLD_END:
                         for team in game.get("teams", ()):
@@ -301,6 +407,32 @@ def lane_visits(route, laner):
     return [second for index, second in enumerate(starts) if not index or second - starts[index - 1] >= VISIT_GAP]
 
 
+def jungle_ganks(record, route, side, opponent):
+    ganks = []
+    for lane in LANE_ROLES:
+        laner = dict(samples(record, opponent[lane][0], 120, TEN))
+        previous, last_gank, counted_run = None, -VISIT_GAP, False
+        for second, (x, y) in route:
+            target = laner.get(second)
+            if (not target or map_zone(x, y)[0] != lane
+                    or (x - target[0]) ** 2 + (y - target[1]) ** 2 > STRICT_GANK_RANGE ** 2):
+                previous, counted_run = None, False
+                continue
+            if previous is None or second - previous != TRACK_STEP:
+                counted_run = False
+            elif not counted_run and previous - last_gank >= VISIT_GAP:
+                winners = {killer_side for at, _, _, killer_side, _, zone in record.fights
+                           if previous <= at <= previous + 20 and zone == lane}
+                result = "kill" if side in winners else "death" if winners else "none"
+                ganks.append({"lane": lane, "at": previous, "result": result})
+                last_gank, counted_run = previous, True
+            elif not counted_run:
+                # The run started too close to a prior gank. Don't count a later sample from the same run.
+                counted_run = True
+            previous = second
+    return sorted(ganks, key=lambda gank: gank["at"])
+
+
 def jungle_profile(record, pid, side, opponent):
     enemy = "red" if side == "blue" else "blue"
     route = samples(record, pid, 0, TEN)
@@ -322,6 +454,12 @@ def jungle_profile(record, pid, side, opponent):
             result["firstLane"], result["firstLaneAt"] = role, starts[0]
     if scuttle := next((half for _, team, half in sorted(record.scuttles) if team == side), None):
         result["scuttle"] = scuttle
+    point = record.tracks.get(pid, {}).get(195 // TRACK_STEP)
+    area, _, half = map_zone(*point) if point else (None, None, None)
+    result["clear"] = {"level4At": record.levels.get(pid, {}).get(4), "areaAt315": area, "halfAt315": half}
+    ganks = result["ganks"] = jungle_ganks(record, gank_window, side, opponent)
+    if ganks:
+        result["firstGank"], result["firstGankAt"] = ganks[0]["lane"], ganks[0]["at"]
     return result
 
 
@@ -370,8 +508,51 @@ def vision_profile(record, lineup):
     return result
 
 
+def objective_timeline(record, side):
+    timeline = []
+    latest = {}
+    for second, kind, source, team in sorted(record.objective_log):
+        family = kind.split(":")[0]
+        key = team, family
+        prior = latest.get(key)
+        if prior:
+            index, sources = prior
+            at, label, ours = timeline[index]
+            # Distinct grubs can die within two seconds. Match aliases only across event sources.
+            if second == at or (second - at <= 2 and (family != "grub" or source not in sources)):
+                if label == "dragon:unknown":
+                    timeline[index] = [at, kind, ours]
+                sources.add(source)
+                continue
+        latest[key] = len(timeline), {source}
+        timeline.append([second, kind, team == side])
+    return timeline
+
+
+def plate_counts(record, side):
+    counts = {key: dict.fromkeys(LANE_ROLES, 0) for key in ("taken", "lost")}
+    # A single plate can credit several nearby players and sometimes also their team.
+    for _, team, lane in {(second, team, lane) for second, _, _, team, lane in record.plates}:
+        counts["taken" if team == side else "lost"][lane] += 1
+    return counts
+
+
+def first_reset(record, pid, side):
+    away = False
+    deaths = record.deaths.get(pid, ())
+    for second, point in samples(record, pid, 0, GOLD_END + TRACK_STEP):
+        area, owner, _ = map_zone(*point)
+        if area == "base" and owner == side:
+            if away and second >= 90 and not any(0 <= second - death <= 45 for death in deaths):
+                return second
+            away = False
+        else:
+            away = True
+    return None
+
+
 def profile(record, side, enemy_side, lineup, opponent):
-    """Summarize lanes, jungle pathing, support roams, vision and objectives before 15:00."""
+    """Summarize early team play and the full-game objective timeline."""
     if not (record.started and lineup and opponent):
         return {}
     lanes = {}
@@ -394,7 +575,18 @@ def profile(record, side, enemy_side, lineup, opponent):
             if ours or theirs:
                 lane["firstTurret"] = bool(ours) and (not theirs or ours < theirs)
         lanes[role] = lane
-    result = {"lanes": lanes}
+    roles = {pid: role for roster in (lineup, opponent) for role, (pid, _) in roster.items()}
+    ordered = sorted(record.fights, key=lambda fight: fight[0])
+    fights = [{"at": at, "ours": killer_side == side, "zone": zone,
+               "killer": roles.get(killer), "victim": roles.get(victim)}
+              for at, killer, victim, killer_side, _, zone in ordered]
+    result = {"lanes": lanes, "fights": {"firstBlood": fights[0] if fights and not record.untimed_kill else None,
+                                        "early": [fight for fight in fights if fight["at"] < 360][:5]},
+              "levels": {role: {str(level): record.levels[pid][level] for level in (2, 3, 4, 6)
+                                if level in record.levels[pid]}
+                         for role, (pid, _) in lineup.items() if record.levels.get(pid)},
+              "recalls": {role: at for role, (pid, _) in lineup.items()
+                          if (at := first_reset(record, pid, side)) is not None}}
     if jungle := jungle_profile(record, lineup["Jungle"][0], side, opponent):
         result["jungle"] = jungle
     if enemy_jungle := jungle_profile(record, opponent["Jungle"][0], enemy_side, lineup):
@@ -410,6 +602,9 @@ def profile(record, side, enemy_side, lineup, opponent):
             vision["enemyScore"] = enemy_vision["score"]
         result["vision"] = vision
     objectives = {}
+    objectives["timeline"] = objective_timeline(record, side)
+    if record.ended >= PLATE_END or record.plates:
+        objectives["plates"] = plate_counts(record, side)
     for label, (second, team) in record.firsts.items():
         objectives[label] = team == side
         objectives[label + "At"] = second
@@ -448,6 +643,8 @@ def scan_series(path, games, assignments, team_names):
                          "team": team_names.get(team, team), "opponent": team_names.get(opponent, opponent),
                          "side": side, "picks": picks,
                          "roles": {role: lineup[role][1] for role in ROLES} if lineup else {},
+                         "players": {role: {"id": pid, "name": record.names.get(pid)}
+                                     for role, (pid, _) in lineup.items()},
                          "metrics": observations(record, side, rival, lineup, enemy_lineup),
                          "profile": profile(record, side, rival, lineup, enemy_lineup)})
     return rows

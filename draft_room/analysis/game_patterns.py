@@ -1,6 +1,7 @@
 """Lane, jungle, roam, vision and objective patterns for a locked draft."""
 
 from collections import Counter, OrderedDict, defaultdict
+from datetime import date
 from statistics import mean, median
 from threading import Lock
 
@@ -15,6 +16,16 @@ HIGH_ROAM = .2
 PLAN_GAMES = 5
 # Small lane samples are pulled toward the champions' usual lane results, as if this many games agreed.
 PRIOR_GAMES = 8
+# Older games count less: a game this many days older than the newest archive game counts half.
+HALF_LIFE_DAYS = 240
+# Mid uses a one-year half-life, which preserved the baseline verdict accuracy in the 2026 replay.
+MID_HALF_LIFE_DAYS = 365
+# Scoped samples prefer games from the last year when there are enough of them.
+RECENT_DAYS = 365
+# Objective rates on a map side are pulled toward the league rate for that side, as if this many games agreed.
+SIDE_PRIOR_GAMES = 6
+OBJECTIVE_KEYS = (("firstDrake", "first dragon", "metrics"), ("grub", "first void grubs", "objectives"),
+                  ("herald", "first Rift Herald", "objectives"))
 LANE_GROUPS = (
     {"lane": "Top", "label": "Top lane", "gold": ("Top",), "tiers": (("Top", "Jungle"), ("Top",)),
      "tier_labels": ("same top matchup and junglers", "same top matchup"), "scale": 350},
@@ -127,6 +138,32 @@ def newest_first(archive):
     return view["newest"]
 
 
+def days_between(older, newer):
+    try:
+        return (date.fromisoformat(newer) - date.fromisoformat(older)).days
+    except (TypeError, ValueError):
+        return 0
+
+
+def age_weight(day, newest_day, half_life):
+    return .5 ** (max(0, days_between(day, newest_day)) / half_life) if newest_day else 1.0
+
+
+def span_text(rows):
+    """Date range and patch count of a sample, so an 18-month, 11-patch sample is visible as such."""
+    days = sorted(row["day"] for row in rows if row.get("day"))
+    if not days:
+        return ""
+    patches = {row.get("patch") for row in rows if row.get("patch")}
+    first, last = days[0][:7], days[-1][:7]
+    period = first if first == last else f"{first} to {last}"
+    return f"{period} · {len(patches)} patch{'es' if len(patches) != 1 else ''}"
+
+
+def other_side(side):
+    return {"blue": "red", "red": "blue"}.get(side)
+
+
 def confidence(games):
     """How much weight a card's sample deserves, shown as a chip next to its scope."""
     return "strong" if games >= 20 else "moderate" if games >= 8 else "weak"
@@ -173,7 +210,21 @@ def baselines(pairs):
     result["jungle"] = jungle_summary(jungle) if jungle else {}
     result["roam"] = mean(row["roam"] for row in support) if support else 0
     result["vision"] = vision_summary(vision) if vision else {}
+    result["newest"] = max((row["day"] for row, _ in pairs if row.get("day")), default=None)
+    rates = defaultdict(lambda: defaultdict(list))
+    for row, _ in pairs:
+        for key, _, source in OBJECTIVE_KEYS:
+            value = objective_value(row, key, source)
+            if value is not None:
+                rates[row.get("side")][key].append(value)
+                rates["any"][key].append(value)
+    result["objectives"] = {side: {key: mean(values) for key, values in keys.items()} for side, keys in rates.items()}
+    result["early"] = early_baselines(pairs)
     return result
+
+
+def objective_value(row, key, source):
+    return (row["metrics"] if source == "metrics" else row["profile"].get("objectives", {})).get(key)
 
 
 def verdict(stats, scale):
@@ -244,6 +295,21 @@ def shrunk(stats, prior_gold, games=PRIOR_GAMES):
     return result
 
 
+def recency_weighted(stats, matches, group, newest_day):
+    """Gold at 15:00 with older games counting less; the ahead count becomes an effective sample size."""
+    half_life = MID_HALF_LIFE_DAYS if group["lane"] == "Mid" else HALF_LIFE_DAYS
+    values = [(sum(lane_value(row, part, "gold15") for part in group["gold"]),
+               age_weight(row.get("day"), newest_day, half_life))
+              for row, _ in matches if all(lane_value(row, part, "gold15") is not None for part in group["gold"])]
+    if len(values) < MIN_GAMES or not newest_day:
+        return stats
+    total = sum(weight for _, weight in values)
+    effective = total ** 2 / sum(weight * weight for _, weight in values)
+    ahead = sum(weight for value, weight in values if value > 0) / total
+    return {**stats, "gold15": sum(value * weight for value, weight in values) / total,
+            "gold15Ahead": (ahead * effective, effective)}
+
+
 def lane_matchup(pairs, base, group, ours, theirs, catalog):
     lane = group["lane"]
     tiers = []
@@ -299,7 +365,9 @@ def lane_matchup(pairs, base, group, ours, theirs, catalog):
     judged = stats
     if card["source"] == "matchup":
         prior = (own["gold15"] - rival_stats["gold15"]) / 2 if own and rival_stats else 0.0
-        judged = shrunk(stats, prior)
+        judged = shrunk(recency_weighted(stats, matches, group, base.get("newest")), prior)
+        if span := span_text([row for row, _ in matches]):
+            card["scope"] += f" · {span}"
     label, edge = verdict(judged, group["scale"])
     # Under PLAN_GAMES direct games a lean is noise (right 10 of 24 times in the 2026 replay): call it even.
     few = card["source"] == "matchup" and stats["games"] < PLAN_GAMES and label in ("advantage", "disadvantage")
@@ -346,24 +414,33 @@ def jungle_summary(rows):
     invades = [row["invade"] for row in rows if "invade" in row]
     scuttles = Counter(row["scuttle"] for row in rows if row.get("scuttle"))
     return {"games": len(rows), "lanes": lanes, "firstAt": median(times) if times else None,
-            "styles": styles, "starts": starts, "invade": mean(invades) if invades else 0,
+            "visitGames": len(times), "styles": styles, "starts": starts, "invade": mean(invades) if invades else 0,
             "visits": {lane: mean(row["visits"][lane] for row in rows) for lane in ("Top", "Mid", "Bot")},
             "scuttles": scuttles}
 
 
-def scoped(pairs, team, filters, extractor):
-    """Prefer the team's own games with these champions, then all teams, then the team in general."""
+def scoped(pairs, team, filters, extractor, newest_day=None):
+    """Prefer the team's own games with these champions, then all teams, then the team in general.
+
+    Within each scope, games from the last year are used when there are enough of them.
+    Returns (values, label, rows) with the rows the values came from.
+    """
     def collect(rows):
-        return [value for row in rows if (value := extractor(row)) is not None]
+        kept = [(row, value) for row in rows if (value := extractor(row)) is not None]
+        fresh = [(row, value) for row, value in kept
+                 if newest_day and days_between(row.get("day"), newest_day) <= RECENT_DAYS]
+        return fresh if len(fresh) >= MIN_GAMES else kept
 
     with_team = [row for row in team_rows(pairs, team) if filters(row)]
     any_team = [row for row, _ in pairs if filters(row)]
     for rows, label in ((with_team, "team"), (any_team, "champion")):
-        if len(values := collect(rows)) >= MIN_GAMES:
-            return values, label
-    recent = team_rows(pairs, team, recent=True)[:RECENT]
-    values = collect(recent)
-    return (values, "recent") if len(values) >= MIN_GAMES else ([], None)
+        if len(kept := collect(rows)) >= MIN_GAMES:
+            return [value for _, value in kept], label, [row for row, _ in kept]
+    recent = [(row, value) for row in team_rows(pairs, team, recent=True)[:RECENT]
+              if (value := extractor(row)) is not None]
+    if len(recent) >= MIN_GAMES:
+        return [value for _, value in recent], "recent", [row for row, _ in recent]
+    return [], None, []
 
 
 def scope_text(label, team, champion, games):
@@ -386,9 +463,59 @@ def route_forecast(rows, league):
     return best if confident else None, scores
 
 
-def jungle_card(pairs, base, team, champion, catalog, *, opposing):
-    rows, label = scoped(pairs, team, lambda row: row["roles"]["Jungle"] == champion,
-                         lambda row: row["profile"].get("jungle"))
+def roster(pairs, team):
+    """Player names per role from the team's newest game that recorded them."""
+    for row in team_rows(pairs, team, recent=True):
+        players = row.get("players") or {}
+        names = {role: name for role, info in players.items() if isinstance(info, dict)
+                 and isinstance(raw := info.get("name"), str) and (name := raw.strip())}
+        if names:
+            return names
+    return {}
+
+
+def named(champion_name, player):
+    return f"{champion_name} ({player})" if player else champion_name
+
+
+def gank_summary(rows):
+    """First-gank lane and timing from the stricter gank detection, when the data build provides it."""
+    with_ganks = [row for row in rows if "ganks" in row]
+    if not with_ganks:
+        return None
+    firsts = [row["ganks"][0] for row in with_ganks if row["ganks"]]
+    detected = len(firsts)
+    lane = None
+    at = None
+    if detected >= MIN_GAMES:
+        leader, hits = Counter(gank["lane"] for gank in firsts).most_common(1)[0]
+        lane = leader if hits * 2 > detected else None
+        at = median(gank["at"] for gank in firsts)
+    return {"games": len(with_ganks), "detected": detected, "lane": lane, "at": at,
+            "kills": sum(gank["result"] == "kill" for gank in firsts),
+            "deaths": sum(gank["result"] == "death" for gank in firsts)}
+
+
+def jungle_timing_lines(card):
+    lines = []
+    if card["firstAt"] is not None:
+        lines.append(f"First lane visit detected in {card['visitGames']}/{card['games']} games, "
+                     f"median {clock(card['firstAt'])}")
+    else:
+        lines.append(f"First lane visit detected in 0/{card['games']} games")
+    if ganks := card["ganks"]:
+        line = f"First gank detected in {ganks['detected']}/{ganks['games']} games"
+        if card["gankAt"] is not None:
+            line += f", median {clock(card['gankAt'])}"
+            if card["gankLane"]:
+                line += f" ({card['gankLane']} most often)"
+        lines.append(line)
+    return lines
+
+
+def jungle_card(pairs, base, team, champion, catalog, *, opposing, player=None):
+    rows, label, sources = scoped(pairs, team, lambda row: row["roles"]["Jungle"] == champion,
+                                  lambda row: row["profile"].get("jungle"), base.get("newest"))
     name = catalog.name(champion)
     if not rows:
         return None
@@ -417,10 +544,28 @@ def jungle_card(pairs, base, team, champion, catalog, *, opposing):
         evidence.append("Adjusted first visit estimates · " + " · ".join(
             f"{key} {percent(scores[key])}" for key in sorted(scores, key=scores.get, reverse=True))
             + " · remainder covers undetected visits")
+    ganks = gank_summary(rows)
+    gank_at, gank_lane = (ganks["at"], ganks["lane"]) if ganks else (None, None)
+    if gank_lane:
+        first_lane = None
+    first_at = summary["firstAt"]
+    timings = {"firstAt": first_at, "visitGames": summary["visitGames"], "games": games,
+               "gankAt": gank_at, "gankLane": gank_lane, "ganks": ganks}
+    evidence.extend(jungle_timing_lines(timings))
+    if ganks and ganks["detected"]:
+        evidence.append(f"First gank ended in a kill {ganks['kills']}/{ganks['detected']}, "
+                        f"a death {ganks['deaths']}/{ganks['detected']}")
+    start = observed_start = None
     if summary["starts"]:
         side, hits = summary["starts"].most_common(1)[0]
+        observed_start = side
         if hits / games >= .6:
+            start = side
             evidence.append(f"Starts the clear on the {side} side in {hits}/{games} games")
+    clears = [row["clear"]["level4At"] for row in rows if (row.get("clear") or {}).get("level4At")]
+    level_four = median(clears) if clears else None
+    if level_four is not None:
+        evidence.append(f"Level 4 at a median {clock(level_four)} over {len(clears)} games")
     if summary["invade"] >= .3:
         evidence.append(f"Entered the enemy jungle before 1:30 in {percent(summary['invade'])} of games")
     visits = summary["visits"]
@@ -432,31 +577,52 @@ def jungle_card(pairs, base, team, champion, catalog, *, opposing):
         side, hits = summary["scuttles"].most_common(1)[0]
         if hits / games >= .6:
             evidence.append(f"Took the {side} scuttle first in {hits}/{games} games")
-    title = f"Track their {name}: {style_text.lower()}" if opposing else f"Our {name} route: {style_text.lower()}"
+    shown = named(name, player)
+    title = f"Track their {shown}: {style_text.lower()}" if opposing else f"Our {shown} route: {style_text.lower()}"
+    ward_call = None
     if opposing:
-        action = (f"Watch {first_lane.lower()} first, but confirm the route before committing."
-                  if first_lane else "No lane stands out from the league norm for their first visit. Check the "
-                  "start and river wards before trading.")
+        times = [at for at in (first_at, gank_at) if at is not None]
+        if times:
+            ward_by = clock(max(0, min(times) - 30))
+            ward_call = (f"Ward the {first_lane.lower()}-side river entrance by {ward_by}."
+                         if first_lane else f"Have river vision on both sides by {ward_by}.")
+            action = ward_call
+            if first_lane:
+                action += f" Keep the {first_lane.lower()} wave close until the jungler shows."
+            if gank_lane:
+                action += f" Watch {gank_lane.lower()} for their first gank around {clock(gank_at)}."
+        else:
+            action = "Check their start and river wards before trading."
+        if start:
+            action += f" They start on the {start} side, so the opposite lanes are safest before the first clear ends."
         if style == "early":
             action += " Place defensive vision before 3:00."
         if summary["invade"] >= .3:
             action += " Cover jungle entrances at level one."
     else:
-        action = "Check wave positions and enemy start before choosing the first cover or gank."
+        if first_at:
+            action = (f"Our {name} usually reaches a lane around {clock(first_at)}. Plan the first cover or gank "
+                      "for the lane that will have priority by then, and ward the opposite river first.")
+        else:
+            action = "Check wave positions and enemy start before choosing the first cover or gank."
         if first_lane:
-            action += f" Consider {first_lane.lower()} only if the wave allows it."
+            action += f" History favours {first_lane.lower()} for the first visit. Go there if the wave allows."
+        if gank_lane:
+            action += f" First ganks most often went {gank_lane.lower()}, with a median of {clock(gank_at)}."
+    scope = scope_text(label, team, name, games)
+    if span := span_text(sources):
+        scope += f" · {span}"
     return {"title": title, "action": action, "evidence": evidence, "tone": "enemy" if opposing else "info",
-            "scope": scope_text(label, team, name, games), "firstLane": first_lane,
-            "games": games, "confidence": confidence(games),
-            "start": summary["starts"].most_common(1)[0][0] if summary["starts"] else None,
-            "map": {"kind": "jungle", "side": "theirs" if opposing else "ours", "firstLane": first_lane,
-                    "start": summary["starts"].most_common(1)[0][0] if summary["starts"] else None}}
+            "scope": scope, "firstLane": first_lane, "wardCall": ward_call, **timings,
+            "confidence": confidence(games), "player": player, "level4At": level_four, "start": observed_start,
+            "map": {"kind": "jungle", "side": "theirs" if opposing else "ours",
+                    "firstLane": gank_lane or first_lane, "start": observed_start}}
 
 
 def roam_card(pairs, base, team, support, bot, catalog, bot_verdict, *, opposing):
     if opposing:
-        rows, label = scoped(pairs, team, lambda row: row["roles"]["Support"] == support,
-                             lambda row: row["profile"].get("support"))
+        rows, label, _ = scoped(pairs, team, lambda row: row["roles"]["Support"] == support,
+                                lambda row: row["profile"].get("support"))
     else:
         duo = [(row, enemy) for row, enemy in pairs
                if row["roles"]["Support"] == support and row["roles"]["Bot"] == bot and "support" in row["profile"]]
@@ -627,46 +793,229 @@ def vision_cards(pairs, base, team, *, opposing):
 OBJECTIVE_PITS = {"first dragon": "dragon", "first void grubs": "baron", "first Rift Herald": "baron"}
 
 
-def objective_card(pairs, team, *, opposing):
+def objective_card(pairs, base, team, *, opposing, side=None):
     rows = recent_rows(pairs, team)
     if len(rows) < MIN_GAMES:
         return None
-    evidence, priorities = [], []
-    for key, label, source in (("firstDrake", "first dragon", "metrics"), ("grub", "first void grubs", "objectives"),
-                               ("herald", "first Rift Herald", "objectives")):
-        hits = [(row["metrics"] if source == "metrics" else row["profile"]["objectives"]).get(key) for row in rows]
-        times = [(row["metrics"] if source == "metrics" else row["profile"]["objectives"]).get(key + "At")
+    league = (base.get("objectives") or {})
+    on_side = [row for row in team_rows(pairs, team, recent=True) if side and row.get("side") == side][:RECENT]
+    evidence, choices = [], []
+    for key, label, source in OBJECTIVE_KEYS:
+        hits = [objective_value(row, key, source) for row in rows]
+        times = [(row["metrics"] if source == "metrics" else row["profile"].get("objectives", {})).get(key + "At")
                  for row in rows]
         known = [hit for hit in hits if hit is not None]
-        if len(known) >= MIN_GAMES:
-            rate = sum(known) / len(known)
-            won = [time for hit, time in zip(hits, times) if hit and time]
-            timing = f", median {clock(median(won))}" if won else ""
-            evidence.append(f"Took the {label} in {sum(known)}/{len(known)} games{timing}")
-            priorities.append((rate, label))
+        if len(known) < MIN_GAMES:
+            continue
+        won = [time for hit, time in zip(hits, times) if hit and time]
+        timing = f", median {clock(median(won))}" if won else ""
+        line = f"Took the {label} in {sum(known)}/{len(known)} games{timing}"
+        baseline = (league.get(side) or {}).get(key) if side else None
+        baseline = baseline if baseline is not None else (league.get("any") or {}).get(key, .5)
+        side_known = [value for row in on_side if (value := objective_value(row, key, source)) is not None]
+        if side and side_known:
+            line += (f" · last {len(on_side)} on {side}: {sum(side_known)}/{len(side_known)}"
+                     f" (league {percent(baseline)} on {side})")
+            sample = side_known
+        else:
+            sample = known
+            baseline = (league.get("any") or {}).get(key, .5)
+        # Shrink toward the league rate for this side so a 2/2 record does not outrank a steady 8/12.
+        rate = (sum(sample) + SIDE_PRIOR_GAMES * baseline) / (len(sample) + SIDE_PRIOR_GAMES)
+        evidence.append(line)
+        side_wins = [objective_value(row, key + "At", source) for row in on_side if objective_value(row, key, source)]
+        timing_sample = [time for time in side_wins if time is not None] or won
+        choices.append((abs(rate - baseline), rate - baseline, label, median(timing_sample) if timing_sample else None,
+                        side if side_known else None))
     took = [row["profile"]["objectives"].get("firstTurretLane") for row in rows
-            if row["profile"]["objectives"].get("firstTurret")]
+            if row["profile"].get("objectives", {}).get("firstTurret")]
     if took:
         lane, hits = Counter(took).most_common(1)[0]
         evidence.append(f"Took the first turret in {len(took)}/{len(rows)} games, most often {lane} ({hits})")
+    evidence += objective_timeline_lines(rows, team_rows(pairs, team), base)
     if not evidence:
         return None
-    rate, label = max(priorities) if priorities else (0, "")
+    lift, signed_lift, label, at, compared_side = max(choices) if choices else (0, 0, "", None, None)
     who = "Their" if opposing else "Our"
-    if rate >= .6:
-        title = f"{who} frequent capture: {label}"
-        action = f"Check nearby wave priority and resets before contesting the {label}. Captures alone do not show intent."
+    where = f" on {compared_side}" if compared_side else ""
+    against = f"the {compared_side}-side league average" if compared_side else "the league average"
+    pit = "dragon" if label == "first dragon" else "top-side"
+    if lift >= .15 and signed_lift > 0:
+        title = f"{who} edge: {label}{where}"
+        timing = (f" It usually falls around {clock(at)}, so have bot and mid priority by {clock(max(0, at - 45))}"
+                  if at and pit == "dragon" else
+                  f" It usually falls around {clock(at)}, so have top and mid priority by {clock(max(0, at - 45))}"
+                  if at else "")
+        who_takes = "They take" if opposing else "We take"
+        action = f"{who_takes} the {label} more often than {against}.{timing}"
+        if timing:
+            action += ", or trade across the map." if opposing else "."
+    elif lift >= .15:
+        title = f"{who} gap: {label}{where}"
+        action = (f"They concede the {label} more often than {against}. Contest it with lane priority."
+                  if opposing else f"We concede the {label} more often than {against}. Prepare a trade or "
+                  "reset earlier for it.")
     else:
         title = f"{who} objective results"
-        action = "Track nearby lane push and jungle position before choosing the first setup."
+        action = "Track lane push and jungle position before choosing the first objective setup."
     place = {"kind": "objective", "side": "theirs" if opposing else "ours",
              "objective": OBJECTIVE_PITS.get(label), "lane": Counter(took).most_common(1)[0][0] if took else None}
-    return {"title": title, "action": action, "evidence": evidence, "scope": f"{team} · last {len(rows)} games",
+    scope = f"{team} · last {len(rows)} games"
+    if span := span_text(rows):
+        scope += f" · {span}"
+    return {"title": title, "action": action, "evidence": evidence, "scope": scope,
             "tone": "enemy" if opposing else "info", "map": place, "games": len(rows),
-            "confidence": confidence(len(rows)), "frequent": rate >= .6}
+            "confidence": confidence(len(rows)), "frequent": lift >= .15 and signed_lift > 0,
+            "quiet": lift < .15, "objective": label, "objectiveAt": at}
 
 
-def analyze_patterns(archive, our_plan, their_plan, catalog, teams):
+def patch_major(row):
+    major = str(row.get("patch", "")).partition(".")[0]
+    return int(major) if major.isdecimal() else None
+
+
+def grub_counts(rows, season):
+    if season is None:
+        return []
+    return [sum(kind == "grub" and ours for _, kind, ours in objectives["timeline"])
+            for row in rows if patch_major(row) == season
+            and "timeline" in (objectives := row["profile"].get("objectives", {}))]
+
+
+def objective_timeline_lines(rows, team_history, base):
+    """Dragon control, grubs and plates from the full objective timeline, when the data build provides it."""
+    early = base.get("early") or {}
+    lines = []
+    with_timeline = [row["profile"]["objectives"]["timeline"] for row in rows
+                     if "timeline" in row["profile"].get("objectives", {})]
+    if len(with_timeline) >= MIN_GAMES:
+        drakes = [ours for timeline in with_timeline for at, kind, ours in timeline
+                  if kind.startswith("dragon:") and at < 20 * 60]
+        if drakes:
+            lines.append(f"Dragons before 20:00: {sum(drakes)}/{len(drakes)} ({percent(mean(drakes))})")
+    season = early.get("grubSeason")
+    grubs = grub_counts(team_history, season)
+    if len(grubs) >= MIN_GAMES:
+        lines.append(f"Void grubs per game on patch {season}.x: {mean(grubs):.1f} across {len(grubs)} games"
+                     f" (league {early['grubs']:.1f})")
+    plates = [row["profile"]["objectives"]["plates"] for row in rows if "plates" in row["profile"].get("objectives", {})]
+    if len(plates) >= MIN_GAMES:
+        taken = {lane: mean(entry["taken"].get(lane, 0) for entry in plates) for lane in LANE_ROLES}
+        lost = {lane: mean(entry["lost"].get(lane, 0) for entry in plates) for lane in LANE_ROLES}
+        lines.append("Plates by 14:00 · " + " · ".join(
+            f"{lane} {taken[lane]:.1f} taken / {lost[lane]:.1f} lost" for lane in LANE_ROLES))
+    return lines
+
+
+LANE_ROLES = ("Top", "Mid", "Bot")
+
+
+def early_baselines(pairs):
+    """League reference values for the early-game timeline, from rows that carry the newer signals."""
+    archive = [row for row, _ in pairs]
+    rows = [row["profile"] for row in archive]
+    season = patch_major(max(archive, key=newest, default={}))
+    result = {}
+    bloods = [fights["firstBlood"] for profile in rows if (fights := profile.get("fights")) and fights.get("firstBlood")]
+    if bloods:
+        result["firstBloodEarly"] = sum(blood["at"] < 120 for blood in bloods) / len(bloods)
+    if grubs := grub_counts(archive, season):
+        result.update(grubSeason=season, grubs=mean(grubs))
+    recalls = defaultdict(list)
+    for profile in rows:
+        for role, at in (profile.get("recalls") or {}).items():
+            recalls[role].append(at)
+    result["recalls"] = {role: median(values) for role, values in recalls.items()}
+    ganks = [jungle["firstGankAt"] for profile in rows if (jungle := profile.get("jungle")) and jungle.get("firstGankAt")]
+    if ganks:
+        result["firstGankAt"] = median(ganks)
+    return result
+
+
+def early_timeline(pairs, base, team, opponent, ours, theirs, catalog, names, jungles, objectives):
+    """Compare first blood, the first clear and gank, first resets and first objectives."""
+    early = base.get("early") or {}
+    steps = []
+
+    def recent_profiles(name):
+        return [row["profile"] for row in recent_rows(pairs, name)]
+
+    mine, theirs_rows = recent_profiles(team), recent_profiles(opponent)
+
+    def blood_text(profiles):
+        bloods = [fights["firstBlood"] for profile in profiles if (fights := profile.get("fights")) and fights.get("firstBlood")]
+        if len(bloods) < MIN_GAMES:
+            return [], None
+        early_count = sum(blood["at"] < 120 for blood in bloods)
+        won = sum(blood["ours"] for blood in bloods)
+        times = [blood["at"] for blood in bloods]
+        return times, (f"First blood secured in {won}/{len(bloods)} games, median {clock(median(times))}"
+                       f" · {early_count}/{len(bloods)} before 2:00")
+
+    (our_times, our_blood), (their_times, their_blood) = blood_text(mine), blood_text(theirs_rows)
+    if times := our_times + their_times:
+        steps.append({"at": median(times), "label": "First blood", "ours": our_blood, "theirs": their_blood,
+                      "note": (f"League: first blood before 2:00 in {percent(early['firstBloodEarly'])} of games"
+                               if early.get("firstBloodEarly") is not None else None)})
+
+    def clear_text(card):
+        if not card:
+            return None
+        parts = []
+        if card.get("start"):
+            parts.append(f"starts {card['start']} side")
+        if card.get("level4At") is not None:
+            parts.append(f"level 4 at {clock(card['level4At'])}")
+        parts.extend(jungle_timing_lines(card))
+        return " · ".join(parts)
+
+    clears = [clear_text(jungles[0]), clear_text(jungles[1])]
+    if any(clears):
+        first = [at for card in jungles if card for at in (card["firstAt"], card["gankAt"]) if at is not None]
+        steps.append({"at": min(first) if first else 200, "label": "First clear and gank",
+                      "ours": (f"{named(catalog.name(ours['Jungle']), names[0].get('Jungle'))}: {clears[0]}"
+                               if clears[0] else None),
+                      "theirs": (f"{named(catalog.name(theirs['Jungle']), names[1].get('Jungle'))}: {clears[1]}"
+                                 if clears[1] else None),
+                      "note": (f"League median first gank {clock(early['firstGankAt'])}"
+                               if early.get("firstGankAt") else None)})
+
+    def reset_text(profiles):
+        values = defaultdict(list)
+        for profile in profiles:
+            for role, at in (profile.get("recalls") or {}).items():
+                values[role].append(at)
+        parts = [f"{role} {clock(median(values[role]))}" for role in ("Bot", "Jungle") if len(values[role]) >= MIN_GAMES]
+        return ", ".join(parts) or None
+
+    resets = [reset_text(mine), reset_text(theirs_rows)]
+    if any(resets):
+        league = early.get("recalls") or {}
+        steps.append({"at": league.get("Bot") or 330, "label": "First reset", "ours": resets[0], "theirs": resets[1],
+                      "note": ("League median: " + ", ".join(f"{role} {clock(league[role])}" for role in ("Bot", "Jungle")
+                                                            if role in league)) if league else None})
+
+    def first_objective(profiles, card):
+        firsts = [timeline[0] for profile in profiles
+                  if (timeline := profile.get("objectives", {}).get("timeline"))]
+        if len(firsts) >= MIN_GAMES:
+            at = median(first[0] for first in firsts)
+            return at, f"First objective secured in {sum(first[2] for first in firsts)}/{len(firsts)} games · about {clock(at)}"
+        if card and card.get("objectiveAt"):
+            at = card["objectiveAt"]
+            return at, f"{card['objective']} around {clock(at)}"
+        return None, None
+
+    firsts = [first_objective(profiles, card) for profiles, card in zip((mine, theirs_rows), objectives)]
+    times = [at for at, _ in firsts if at is not None]
+    if times:
+        steps.append({"at": min(times), "label": "First objective", "ours": firsts[0][1],
+                      "theirs": firsts[1][1], "note": None})
+    # Read the strip in game time; the sort is stable, so equal times keep their build order.
+    return sorted(steps, key=lambda step: step["at"])
+
+
+def analyze_patterns(archive, our_plan, their_plan, catalog, teams, side=None):
     """Return lane cards and plan cards built from the macro scouting archive."""
     view = archive_view(archive) if archive else {"pairs": None}
     pairs, base = view["pairs"], view.get("base")
@@ -703,11 +1052,14 @@ def analyze_patterns(archive, our_plan, their_plan, catalog, teams):
                         "action": f"If they commit to {weak['lane'].lower()}, check {OBJECTIVE_SIDE[weak['lane']]}. "
                                   "Trade across the map only with nearby priority.",
                         "evidence": weak["notes"][:2], "scope": weak["scope"]})
-    our_jungle = jungle_card(pairs, base, team, ours["Jungle"], catalog, opposing=False)
+    names = roster(pairs, team), roster(pairs, opponent)
+    our_jungle = jungle_card(pairs, base, team, ours["Jungle"], catalog, opposing=False,
+                             player=names[0].get("Jungle"))
     our_roam = their_roam = None
-    their_jungle = jungle_card(pairs, base, opponent, theirs["Jungle"], catalog, opposing=True)
+    their_jungle = jungle_card(pairs, base, opponent, theirs["Jungle"], catalog, opposing=True,
+                               player=names[1].get("Jungle"))
     if our_jungle:
-        if focus and their_jungle and their_jungle["firstLane"] == focus["lane"]:
+        if focus and their_jungle and their_jungle["map"]["firstLane"] == focus["lane"]:
             our_jungle["action"] += " Both sides may meet there. Check lane priority before contesting."
         plan.append(our_jungle)
     if their_jungle:
@@ -720,12 +1072,16 @@ def analyze_patterns(archive, our_plan, their_plan, catalog, teams):
                          opposing=True):
         counter.append(card)
         their_roam = card
+    their_objectives = objective_card(pairs, base, opponent, opposing=True, side=other_side(side))
+    our_objectives = objective_card(pairs, base, team, opposing=False, side=side)
     vision += vision_cards(pairs, base, opponent, opposing=True)
-    if card := objective_card(pairs, opponent, opposing=True):
-        vision.append(card)
+    if their_objectives:
+        vision.append(their_objectives)
     vision += vision_cards(pairs, base, team, opposing=False)
-    if card := objective_card(pairs, team, opposing=False):
-        vision.append(card)
+    if our_objectives:
+        vision.append(our_objectives)
+    timeline = early_timeline(pairs, base, team, opponent, ours, theirs, catalog, names,
+                              (our_jungle, their_jungle), (our_objectives, their_objectives))
     lean = max(known, key=lambda card: card["edge"], default=None)
     headline = (f"Consider playing around {focus['label'].lower()}: {focus['ours']} vs {focus['theirs']}" if focus else
                 f"Protect {weak['label'].lower()}: {weak['ours']} vs {weak['theirs']}" if weak else
@@ -734,10 +1090,23 @@ def analyze_patterns(archive, our_plan, their_plan, catalog, teams):
     # Up to three short calls for the coaching room, each from measured GRID evidence (never kit rules).
     # The headline itself is shown above them, with its own sample chip.
     calls = []
-    if their_jungle and their_jungle["firstLane"]:
-        calls.append({"text": f"Their {catalog.name(theirs['Jungle'])} usually shows "
-                              f"{their_jungle['firstLane'].lower()} first: ward that side before 3:00",
-                      "games": their_jungle["games"], "confidence": their_jungle["confidence"]})
+    if their_jungle and their_jungle["wardCall"] and their_jungle["map"]["firstLane"]:
+        jungler = named(catalog.name(theirs["Jungle"]), names[1].get("Jungle"))
+        if lane := their_jungle["gankLane"]:
+            timing = f"Their {jungler} most often ganks {lane.lower()} first around {clock(their_jungle['gankAt'])}."
+            # The claim rests on the detected ganks, not on every game with this jungler.
+            evidence_games = their_jungle["ganks"]["detected"]
+        else:
+            lane = their_jungle["firstLane"]
+            timing = (f"Their {jungler} usually shows {lane.lower()} first, "
+                      f"with a median first lane visit of {clock(their_jungle['firstAt'])}.")
+            evidence_games = their_jungle["games"]
+        calls.append({"text": f"{timing} {their_jungle['wardCall']}",
+                      "games": evidence_games, "confidence": confidence(evidence_games)})
+    if their_objectives and their_objectives.get("frequent") and their_objectives.get("objectiveAt"):
+        calls.append({"text": f"They take the {their_objectives['objective']} more than most teams on their side, "
+                              f"around {clock(their_objectives['objectiveAt'])}: have priority 45 seconds earlier",
+                      "games": their_objectives["games"], "confidence": their_objectives["confidence"]})
     if their_roam and their_roam.get("heavy"):
         calls.append({"text": f"Their {catalog.name(theirs['Support'])} roams often: keep a ward on the "
                               "bot-side river and push bot when it leaves",
@@ -747,4 +1116,4 @@ def analyze_patterns(archive, our_plan, their_plan, catalog, teams):
     return {"lanes": lanes, "plan": plan, "counter": counter, "vision": vision, "headline": headline,
             "headlineSample": ({"games": (focus or weak or lean)["games"], "confidence": (focus or weak or lean)["confidence"]}
                                if headline else None),
-            "calls": calls[:3]}
+            "calls": calls[:3], "timeline": timeline, "names": {"ours": names[0], "theirs": names[1]}}
