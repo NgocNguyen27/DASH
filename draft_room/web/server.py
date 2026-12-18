@@ -11,6 +11,7 @@ from multiprocessing import get_context
 import os
 import re
 from secrets import token_urlsafe
+import signal
 import sqlite3
 from threading import Lock
 import time
@@ -31,6 +32,7 @@ from draft_room.grid.scouting import SCOUT_FILE, load_scouting
 from draft_room.grid.team_directory import team_directory
 from draft_room.paths import GRID_DB, ROOT, RUNTIME, STATE
 from draft_room.web.openai_api import AccountError, Accounts
+from draft_room.web.snapshots import SnapshotError, from_environment
 from draft_room.web.accounts import provision
 from draft_room.web.library import Library, LibraryError, SESSION_SECONDS
 
@@ -449,18 +451,36 @@ def main():
     if public and (urlsplit(public).scheme not in ("http", "https") or not urlsplit(public).netloc
                    or urlsplit(public).path):
         parser.error("--public-origin must look like https://host.example.com")
+    snapshots = from_environment(STATE)
+    if snapshots:
+        try:
+            found = snapshots.restore()
+        except SnapshotError as error:
+            raise SystemExit(str(error)) from None
+        print("Restored saved accounts and series." if found else "No saved database yet; starting fresh.", flush=True)
+
+    def stop(signum, frame):
+        # Container platforms send SIGTERM before stopping; leave serve_forever so the final upload runs.
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, stop)
     pool = (ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"))
             if args.analysis_workers == 2 else nullcontext())
     with pool as executor, ThreadingHTTPServer((args.host, args.port), Handler) as server:
         origin = public or f"http://127.0.0.1:{server.server_port}"
         server.app = App(origin, args.offline, state=STATE, analysis_executor=executor,
                          frame_ancestors=args.frame_ancestors.strip(), trust_proxy=args.trust_proxy)
+        if snapshots:
+            server.app.library.on_change = snapshots.changed
         provision(server.app.library)
         print(f"LeDAR listening at {origin}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+        finally:
+            if snapshots and snapshots.flush():
+                print("Saved accounts and series before stopping.", flush=True)
 
 
 if __name__ == "__main__":

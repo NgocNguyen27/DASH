@@ -5,7 +5,7 @@ At startup the server reads accounts from the environment:
 - LEDAR_ACCOUNTS: a JSON object of username to password, such as {"coach": "...", "judge-demo": "..."}.
 - LEDAR_DEMO_USER and LEDAR_DEMO_PASSWORD: one more account, kept for single-account setups.
 
-Each listed account is created, or its password reset, every time the server starts.
+Each listed account is created, or its password reset when it differs, every time the server starts.
 From a shell on the server, or `docker exec -it <container>`, you can also run:
 
     python -m draft_room.web.accounts set-password coach
@@ -44,6 +44,9 @@ def provision(library, environ=None):
     """Create or reset every configured account. Passwords are never printed."""
     accounts = configured_accounts(environ)
     for name, password in accounts.items():
+        if library.has_password(name, password):
+            # Unchanged: keep the account's sign-ins, which a saved database carries across restarts.
+            continue
         try:
             library.set_password(name, password)
         except LibraryError as error:

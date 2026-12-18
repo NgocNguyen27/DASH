@@ -533,6 +533,8 @@ To add or reset an account in a running container, run `docker exec -it ledar py
 | `LEDAR_ACCOUNTS` | JSON object of usernames and passwords, created or reset at every start. There is no public sign-up. |
 | `LEDAR_DEMO_USER`, `LEDAR_DEMO_PASSWORD` | One more account, for single-account setups. |
 | `LEDAR_STATE` | Writable folder for accounts and saved series (`/app/state` in the image). Mount a volume there to keep them across restarts. |
+| `LEDAR_BACKUP_BUCKET` | Cloud Storage bucket that keeps `series.sqlite3` when the container's disk is wiped, as on Cloud Run. The app restores it at startup, uploads after changes and again on shutdown, and refuses to start if the download fails. Needs one instance and a service account with object access to the bucket. |
+| `LEDAR_BACKUP_INTERVAL` | Seconds between uploads after changes (default 30). |
 | `LEDAR_DATA` | Folder with the database and built scouting files (`/app/data` in the image). |
 | `PORT`, `LEDAR_HOST` | Listening port and address (`7860` and `0.0.0.0` in the image). |
 

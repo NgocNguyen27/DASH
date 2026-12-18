@@ -50,10 +50,24 @@ def series_summary(record):
             "phase": phase, "wins": wins(state)}
 
 
+class TrackedConnection(sqlite3.Connection):
+    """Reports when a closed connection changed rows, so hosted copies of the database can be saved."""
+
+    on_change = None
+
+    def close(self):
+        changed = self.total_changes
+        super().close()
+        if changed and self.on_change:
+            self.on_change()
+
+
 class Library:
     def __init__(self, path):
         path.parent.mkdir(parents=True, exist_ok=True)
         self.path = path
+        # Called after any connection that changed rows closes, for example to upload a backup.
+        self.on_change = None
         with closing(self.connect()) as conn:
             conn.executescript("""
                 CREATE TABLE IF NOT EXISTS users (
@@ -83,7 +97,8 @@ class Library:
                 conn.commit()
 
     def connect(self):
-        conn = sqlite3.connect(self.path)
+        conn = sqlite3.connect(self.path, factory=TrackedConnection)
+        conn.on_change = self.on_change
         conn.row_factory = sqlite3.Row
         conn.execute("PRAGMA foreign_keys = ON")
         return conn
@@ -103,6 +118,14 @@ class Library:
                 ON CONFLICT(username) DO UPDATE SET salt = excluded.salt, password = excluded.password
             """, (name, salt, digest))
             conn.execute("DELETE FROM sessions WHERE username = ?", (name,))
+
+    def has_password(self, name, password):
+        """True when the account exists and the password matches, without starting a session."""
+        if not isinstance(name, str) or not isinstance(password, str):
+            return False
+        with closing(self.connect()) as conn:
+            user = conn.execute("SELECT salt, password FROM users WHERE username = ?", (name.strip(),)).fetchone()
+        return bool(user) and compare_digest(password_hash(password, user["salt"]), user["password"])
 
     def usernames(self):
         with closing(self.connect()) as conn:
