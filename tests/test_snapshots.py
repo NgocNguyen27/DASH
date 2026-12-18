@@ -6,6 +6,7 @@ import unittest
 from contextlib import closing, redirect_stdout
 from io import StringIO
 from pathlib import Path
+from unittest.mock import patch
 
 from draft_room.domain.state import default_state
 from draft_room.web.accounts import provision
@@ -70,6 +71,13 @@ class SnapshotTests(unittest.TestCase):
         self.assertTrue(snapshots.flush())
         self.assertEqual(self.bucket.puts, 2)
         self.assertFalse(snapshots.flush(), "nothing left to upload")
+
+    def test_first_change_uploads_at_once_on_a_freshly_booted_machine(self):
+        snapshots, library = self.container("first", interval=60)
+        with patch("draft_room.web.snapshots.time.monotonic", return_value=3.0):
+            library.set_password("Coach", "practice-password")
+        self.assertEqual(self.bucket.puts, 1)
+        self.assertIsNone(snapshots.timer)
 
     def test_reads_do_not_upload(self):
         snapshots, library = self.container("first")

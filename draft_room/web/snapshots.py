@@ -72,7 +72,8 @@ class Snapshots:
         self.name = name
         self.interval = interval
         self.dirty = False
-        self.last_upload = 0.0
+        # None until the first upload or restore; a freshly booted container's monotonic clock starts near 0.
+        self.last_upload = None
         self.timer = None
         self.state_lock = Lock()
         self.upload_lock = Lock()
@@ -97,7 +98,7 @@ class Snapshots:
         """Call after a write. Uploads now when the interval has passed, otherwise schedules an upload."""
         with self.state_lock:
             self.dirty = True
-            wait = self.interval - (time.monotonic() - self.last_upload)
+            wait = 0 if self.last_upload is None else self.interval - (time.monotonic() - self.last_upload)
             if wait > 0:
                 if self.timer is None:
                     self.timer = Timer(wait, self._scheduled)
