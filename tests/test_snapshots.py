@@ -11,12 +11,15 @@ from unittest.mock import patch
 from draft_room.domain.state import default_state
 from draft_room.web.accounts import provision
 from draft_room.web.library import Library
-from draft_room.web.snapshots import SnapshotError, Snapshots
+from draft_room.web.snapshots import GenerationConflict, SnapshotError, Snapshots
 
 
 class MemoryBucket:
+    """Cloud Storage stand-in with generations and ifGenerationMatch."""
+
     def __init__(self):
         self.objects = {}
+        self.generations = {}
         self.puts = 0
         self.fail_get = False
         self.fail_put = False
@@ -24,13 +27,20 @@ class MemoryBucket:
     def get(self, name):
         if self.fail_get:
             raise OSError("network down")
-        return self.objects.get(name)
+        return self.objects.get(name), self.generations.get(name, 0)
 
-    def put(self, name, data):
+    def generation(self, name):
+        return self.generations.get(name, 0)
+
+    def put(self, name, data, if_generation):
         if self.fail_put:
             raise OSError("network down")
+        if self.generations.get(name, 0) != if_generation:
+            raise GenerationConflict()
         self.puts += 1
         self.objects[name] = data
+        self.generations[name] = self.generations.get(name, 0) + 1
+        return self.generations[name]
 
 
 class SnapshotTests(unittest.TestCase):
@@ -79,6 +89,35 @@ class SnapshotTests(unittest.TestCase):
         self.assertEqual(self.bucket.puts, 1)
         self.assertIsNone(snapshots.timer)
 
+    def restored_ids(self, name):
+        snapshots, library = self.container(name)
+        return sorted(row["id"] for row in library.list("Coach"))
+
+    def test_old_instance_shutting_down_never_overwrites_a_newer_save(self):
+        old, old_library = self.container("old", interval=60)
+        old_library.set_password("Coach", "practice-password")
+        owner, _ = old_library.authenticate("Coach", "practice-password")
+        old_library.create(owner, default_state())          # pending on the old instance
+        new, new_library = self.container("new", interval=0)  # deploy: new instance restores
+        created = new_library.create(owner, default_state())  # saved at once by the live instance
+        with redirect_stdout(StringIO()) as output:
+            self.assertFalse(old.flush())                     # old instance gets SIGTERM
+        self.assertIn("newer instance", output.getvalue())
+        self.assertIn(created, self.restored_ids("check"))
+
+    def test_live_instance_replaces_a_copy_from_a_replaced_instance(self):
+        old, old_library = self.container("old", interval=60)
+        old_library.set_password("Coach", "practice-password")
+        owner, _ = old_library.authenticate("Coach", "practice-password")
+        new, new_library = self.container("new", interval=0)
+        old_library.create(owner, default_state())
+        old.flush()                                           # old saves after the new one restored
+        with redirect_stdout(StringIO()) as output:
+            created = new_library.create(owner, default_state())
+        self.assertIn("earlier instance", output.getvalue())
+        self.assertIn(created, self.restored_ids("check"))
+        self.assertFalse(new.dirty)
+
     def test_reads_do_not_upload(self):
         snapshots, library = self.container("first")
         library.set_password("Coach", "practice-password")
@@ -102,7 +141,8 @@ class SnapshotTests(unittest.TestCase):
         self.bucket.fail_put = True
         with redirect_stdout(StringIO()) as output:
             library.set_password("Coach", "practice-password")
-        self.assertIn("will retry", output.getvalue())
+        self.assertIn("retrying in", output.getvalue())
+        self.assertIsNotNone(snapshots.timer, "a failed upload schedules its own retry")
         self.assertNotIn("series.sqlite3", self.bucket.objects)
         self.bucket.fail_put = False
         self.assertTrue(snapshots.flush())

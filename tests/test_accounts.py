@@ -44,6 +44,22 @@ class AccountProvisioningTests(unittest.TestCase):
             self.library.authenticate("coach", "first-password")
         self.library.authenticate("guest", "guest-password")
 
+    def test_accounts_only_disables_unlisted_accounts(self):
+        self.library.set_password("guest", "guest-password")
+        _, token = self.library.authenticate("guest", "guest-password")
+        environ = {"LEDAR_ACCOUNTS": json.dumps({"coach": "coach-password"}), "LEDAR_ACCOUNTS_ONLY": "1"}
+        _, output = self.provision(environ)
+        self.assertIn("Accounts disabled: guest", output)
+        self.assertNotIn("guest-password", output)
+        self.assertIsNone(self.library.user(token))
+        with self.assertRaises(LibraryError):
+            self.library.authenticate("guest", "guest-password")
+        self.library.authenticate("coach", "coach-password")
+        # Without the flag, unlisted accounts are left alone.
+        self.library.set_password("guest", "guest-password")
+        self.provision({"LEDAR_ACCOUNTS": json.dumps({"coach": "coach-password"})})
+        self.library.authenticate("guest", "guest-password")
+
     def test_invalid_settings_stop_startup_without_echoing_passwords(self):
         for raw in ("not json", '["coach"]', '{"coach": 12345678}'):
             with self.assertRaises(SystemExit):

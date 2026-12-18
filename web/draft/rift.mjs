@@ -28,7 +28,7 @@ const LANE_PATHS = {
 const RIVER_PATH = "M13 15 C24 26 34 36 50 50 S76 74 87 85";
 const VERDICT_TONE = {advantage: "gain", even: "risk", disadvantage: "enemy", unknown: "quiet"};
 
-const stage = {root: null, entries: [], active: null, popover: null, entered: false};
+const stage = {root: null, entries: [], active: null, popover: null, entered: false, opener: null};
 
 function point([x, y]) {
   return {x, y};
@@ -249,6 +249,7 @@ export function openPopover(id, {focusPanel} = {}) {
   const popover = stage.root?.querySelector(".rift-popover");
   if (!entry || !popover) return;
   highlight(id);
+  if (focusPanel) stage.opener = document.activeElement;
   const spot = stage.root.querySelector(`.rift-spot[data-spot="${CSS.escape(id)}"]`);
   popover.innerHTML = `<button type="button" class="glass-close" aria-label="Close details">×</button>
     <div class="glass-sheen" aria-hidden="true"></div>
@@ -282,10 +283,15 @@ export function openPopover(id, {focusPanel} = {}) {
 export function closePopover() {
   const popover = stage.root?.querySelector(".rift-popover");
   if (!popover || popover.hidden) return false;
+  const hadFocus = popover.contains(document.activeElement);
   popover.hidden = true;
   popover.classList.remove("is-open");
   stage.popover = null;
   highlight(null);
+  // Return keyboard focus to the card that opened the details.
+  const opener = stage.opener;
+  stage.opener = null;
+  if (hadFocus && opener?.isConnected) opener.focus({preventScroll: true});
   return true;
 }
 

@@ -6,6 +6,7 @@ import json
 import re
 from secrets import compare_digest, token_bytes, token_urlsafe
 import sqlite3
+from threading import BoundedSemaphore
 from time import time
 
 from draft_room.domain.state import choice_turn, finished, next_move, wins
@@ -24,8 +25,13 @@ def timestamp():
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+# Each check uses about 33 MB. Run a few at a time so a burst of sign-ins cannot exhaust memory; the rest wait.
+HASHING = BoundedSemaphore(4)
+
+
 def password_hash(password, salt):
-    return scrypt(password.encode("utf-8"), salt=salt, n=2**15, r=8, p=1, maxmem=64 * 1024**2)
+    with HASHING:
+        return scrypt(password.encode("utf-8"), salt=salt, n=2**15, r=8, p=1, maxmem=64 * 1024**2)
 
 
 def session_hash(token):
@@ -121,11 +127,20 @@ class Library:
 
     def has_password(self, name, password):
         """True when the account exists and the password matches, without starting a session."""
-        if not isinstance(name, str) or not isinstance(password, str):
+        if (not isinstance(name, str) or not isinstance(password, str) or not 8 <= len(password) <= 128
+                or not re.fullmatch(r"[A-Za-z0-9_.-]{3,32}", name.strip())):
             return False
         with closing(self.connect()) as conn:
             user = conn.execute("SELECT salt, password FROM users WHERE username = ?", (name.strip(),)).fetchone()
         return bool(user) and compare_digest(password_hash(password, user["salt"]), user["password"])
+
+    def disable(self, name):
+        """Block sign-in with an unknown random password and end the account's sessions. Series are kept."""
+        with closing(self.connect()) as conn, conn:
+            changed = conn.execute("UPDATE users SET salt = ?, password = ? WHERE username = ?",
+                                   (token_bytes(16), token_bytes(32), name)).rowcount
+            conn.execute("DELETE FROM sessions WHERE username = ?", (name,))
+        return bool(changed)
 
     def usernames(self):
         with closing(self.connect()) as conn:

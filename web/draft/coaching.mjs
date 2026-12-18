@@ -318,9 +318,12 @@ function bindTeamFlyouts(panel) {
     const flyout = event.target.closest(".team-flyout");
     if (event.pointerType === "mouse" && flyout && !flyout.contains(event.relatedTarget) && !flyout.hasAttribute("data-pinned")) {
       window.clearTimeout(flyoutClose);
+      const kind = flyout.classList.contains("team-pool") ? ".team-pool" : ".team-composition";
       flyoutClose = window.setTimeout(() => {
-        if (!flyout.matches(":hover") && !flyout.hasAttribute("data-pinned")) setFlyout(flyout, false);
-      }, flyout.classList.contains("team-pool") ? 300 : 0);
+        // A re-render may have replaced the popup since the pointer left; close the one on the page now.
+        const current = flyout.isConnected ? flyout : panel.querySelector(".team-flyout" + kind);
+        if (current && !current.matches(":hover") && !current.hasAttribute("data-pinned")) setFlyout(current, false);
+      }, kind === ".team-pool" ? 300 : 0);
     }
   });
   panel.addEventListener("click", event => {
@@ -331,6 +334,12 @@ function bindTeamFlyouts(panel) {
     setFlyout(flyout, !flyout.hasAttribute("data-pinned"), true);
   });
 }
+// Close every team popup, pinned or not (for example before the guided tour starts).
+export function closeTeamFlyouts() {
+  window.clearTimeout(flyoutClose);
+  for (const flyout of document.querySelectorAll(".team-flyout[open], .team-flyout[data-pinned]")) setFlyout(flyout, false);
+}
+
 window.addEventListener("resize", () => {
   const open = document.querySelector(".team-flyout[open]");
   if (open) positionFlyout(open);

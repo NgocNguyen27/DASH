@@ -98,6 +98,19 @@ class Catalog:
         temp.write_text(json.dumps({"champions": rows, "version": version}), encoding="utf-8")
         temp.replace(self.cache)
 
+    def ensure(self, ids):
+        """Keep champions that saved drafts already use, even if this catalog no longer lists them.
+
+        A container that cannot reach Data Dragon at startup falls back to the catalog baked into its image, which
+        can predate a champion recorded in a saved series. Unknown ids get a plain row so the series still opens.
+        """
+        missing = {cid for cid in ids if isinstance(cid, str) and re.fullmatch(r"[A-Za-z0-9]{1,40}", cid)
+                   and cid not in self.by_id}
+        if missing:
+            self.install(self.rows + [_roster({"id": cid, "name": NAMES.get(cid, cid)}, None)
+                                      for cid in sorted(missing)], self.version)
+        return len(missing)
+
     def resolve(self, text):
         key = normalize(text)
         return self.aliases.get(key) if key else None

@@ -171,7 +171,7 @@ def analyze_macro(archive, ours, opponents, our_plan, their_plan, catalog, sourc
     rival_wins = [entry for entry in rival if entry[0]["win"]]
     rival_losses = [entry for entry in rival if not entry[0]["win"]]
     patterns = analyze_patterns(archive, our_plan, their_plan, catalog, teams) if archive else None
-    return {"source": "demo" if source == "demo" else "grid" if archive is not None else "missing",
+    return {"source": "grid" if archive is not None else "missing",
             "ours": summarize(own), "opponent": summarize(rival),
             "wins": recommendations(wins, losses, WIN_PATTERNS, "wins"),
             "losses": recommendations(losses, wins, LOSS_PATTERNS, "losses"),

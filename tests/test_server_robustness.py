@@ -134,29 +134,14 @@ class HostedServerTests(unittest.TestCase):
                                    headers={"Host": "internal:7860", "X-Forwarded-Host": "ledar.example.com"})
         self.assertEqual(response.status, 200)
 
-    def test_repeated_failed_sign_ins_are_slowed_down(self):
+    def test_failed_sign_ins_never_lock_an_account_out(self):
         server = self.serve("https://ledar.example.com", trust_proxy=True)
-        for _ in range(8):
+        for _ in range(12):
             response, _ = self.login(server, "wrong-password")
             self.assertEqual(response.status, 401)
         response, body = self.login(server, "practice-password")
-        self.assertEqual(response.status, 429)
-        self.assertIn("Too many sign-in attempts", body["error"])
-        server.app.logins.window = 0
-        response, _ = self.login(server, "practice-password")
         self.assertEqual(response.status, 200)
-
-    def test_client_limit_applies_across_usernames(self):
-        server = self.serve("https://ledar.example.com", trust_proxy=True)
-        server.app.logins.limits["client"] = 3
-        for name in ("alpha", "bravo", "charlie"):
-            response, _ = self.request(server, "POST", "/api/account/login", {"username": name, "password": "x" * 8},
-                                       {"X-Forwarded-For": "203.0.113.9"})
-            self.assertEqual(response.status, 401)
-        response, _ = self.login(server, "practice-password", client="203.0.113.9")
-        self.assertEqual(response.status, 429)
-        response, _ = self.login(server, "practice-password", client="203.0.113.10")
-        self.assertEqual(response.status, 200)
+        self.assertEqual(body["user"], "Coach")
 
 
 class AnalysisQueueTests(unittest.TestCase):

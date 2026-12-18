@@ -112,7 +112,16 @@ export function renderResult() {
   $("#resultSubtitle").textContent = current === "winner" ? "Game " + (state.games.length + 1) + " · pick the winning team"
     : current === "choice" ? "Set map side and draft position for the next game" : "";
   const body = $("#resultBody");
+  // Rebuilding the step drops keyboard focus; put it back on the same control, or on the step's first control.
+  const focused = body.contains(document.activeElement) ? document.activeElement : null;
+  const match = focused ? [...focused.attributes].filter(attribute => attribute.name.startsWith("data-"))
+    .map(attribute => `[${attribute.name}="${CSS.escape(attribute.value)}"]`).join("") : "";
   body.innerHTML = {winner: winnerStep, choice: choiceStep, next: nextStep, done: doneStep}[current]();
+  if (focused) {
+    const target = (!changed && match && body.querySelector(match))
+      || body.querySelector("button:not(:disabled), [href], input:not(:disabled), [tabindex]:not([tabindex='-1'])");
+    (target || dialog).focus({preventScroll: true});
+  }
   if (changed && !reducedMotion.matches) {
     for (const [index, child] of [...body.children].entries()) {
       child.animate([{opacity: 0, transform: "translateY(10px)"}, {opacity: 1, transform: "none"}],

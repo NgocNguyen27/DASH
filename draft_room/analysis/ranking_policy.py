@@ -111,7 +111,9 @@ def shortlist_priority(base, scout):
 
 
 def projections_affect_rank(policy, expected_future_games):
-    return bool(policy["draft"] or (policy["fearless"] and expected_future_games))
+    # The final rank uses final_weights(policy), which validated weights can replace; check both.
+    return any(weights.get("draft") or (weights.get("fearless") and expected_future_games)
+               for weights in (policy, final_weights(policy)))
 
 
 def rank_components(draft, base, scout, fearless, policy):

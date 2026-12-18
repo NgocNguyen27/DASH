@@ -109,8 +109,12 @@ async function fetchAnalysis(draft, request) {
     if (ui.result !== draft || request.signal.aborted) return;
     if (error.status === 401) series.expired(error.message);
     else {
-      // A superseded 409 means a newer request replaced this one (normally already aborted here).
-      if (error.status === 409 && !error.superseded) showConflict(error.message);
+      if (error.status === 409 && error.superseded) {
+        // Another tab on the same series queued a newer analysis; ask again shortly instead of showing an error.
+        setTimeout(() => { if (ui.result === draft && !draft.analysis && !ui.busy) loadAnalysis(); }, 800);
+        return;
+      }
+      if (error.status === 409) showConflict(error.message);
       renderAnalysis(error.message);
     }
   } finally {
@@ -138,6 +142,10 @@ async function operation(op, onComplete, dialogError = null) {
   if (!ui.result?.seriesId || ui.busy) return;
   const initialDraft = ui.result;
   const previousCount = ui.result.state.actions.length;
+  // A queued analysis for the current revision is stale once this action saves; it would race the save.
+  clearTimeout(analysisTimer);
+  analysisRequest?.abort();
+  analysisRequest = null;
   ui.busy = true;
   showNotice();
   if (dialogError) dialogError.textContent = "";

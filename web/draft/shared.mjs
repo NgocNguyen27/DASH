@@ -60,7 +60,9 @@ export function showNotice(message = "", status = "warning", action = null) {
     close.addEventListener("click", () => dismiss(toast));
     toast.append(close);
     stack.append(toast);
-    while (stack.children.length > 3) dismiss(stack.firstElementChild);
+    // Keep three visible. Dismissed toasts stay in the DOM while they fade, so count only the live ones.
+    const live = [...stack.children].filter(item => !item.classList.contains("leaving"));
+    for (const extra of live.slice(0, Math.max(0, live.length - 3))) dismiss(extra);
   }
   window.clearTimeout(Number(toast.dataset.timer));
   const life = action ? 10000 : status === "info" ? 3200 : 6000;

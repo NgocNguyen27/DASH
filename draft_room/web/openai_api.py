@@ -1,6 +1,7 @@
 """Optional OpenAI API-key connections for typed strategy questions."""
 
 from dataclasses import dataclass, field
+from http.client import HTTPException
 import json
 import re
 from threading import Lock
@@ -9,6 +10,8 @@ from urllib.request import Request, urlopen
 
 RESOURCE = "https://api.openai.com/v1"
 DEFAULT_API_MODEL = "gpt-5-mini"
+# Keys are held per browser in memory; keep only the most recent ones.
+MAX_KEYS = 200
 
 
 class AccountError(ValueError):
@@ -37,7 +40,10 @@ class Accounts:
         if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", model):
             raise AccountError("Enter a valid OpenAI model ID.")
         with self.lock:
+            self.api_keys.pop(browser, None)
             self.api_keys[browser] = ApiKeySession(key.strip(), model)
+            while len(self.api_keys) > MAX_KEYS:
+                self.api_keys.pop(next(iter(self.api_keys)))
 
     def status(self, browser):
         with self.lock:
@@ -74,6 +80,14 @@ def response_text(token, model, instruction, prompt, *, max_output_tokens=None):
     request = Request(f"{RESOURCE}/responses", data=json.dumps(body).encode(), headers={
         "Content-Type": "application/json", "Accept": "text/event-stream", "Authorization": f"Bearer {token}",
     })
+    try:
+        return _read_stream(request)
+    except HTTPException:
+        # A connection cut mid-stream (IncompleteRead and similar) is not an OSError.
+        raise AccountError("The model response ended early. Local analysis is still available.") from None
+
+
+def _read_stream(request):
     chunks = []
     with urlopen(request, timeout=25) as response:
         for line in response:

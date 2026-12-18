@@ -6,6 +6,8 @@ At startup the server reads accounts from the environment:
 - LEDAR_DEMO_USER and LEDAR_DEMO_PASSWORD: one more account, kept for single-account setups.
 
 Each listed account is created, or its password reset when it differs, every time the server starts.
+With LEDAR_ACCOUNTS_ONLY=1, accounts that are not listed can no longer sign in (their series are kept), so removing
+someone from LEDAR_ACCOUNTS revokes them at the next start.
 From a shell on the server, or `docker exec -it <container>`, you can also run:
 
     python -m draft_room.web.accounts set-password coach
@@ -51,6 +53,12 @@ def provision(library, environ=None):
             library.set_password(name, password)
         except LibraryError as error:
             raise SystemExit(f"Account {name!r} in the environment is invalid: {error}") from None
+    environ = os.environ if environ is None else environ
+    if environ.get("LEDAR_ACCOUNTS_ONLY", "").strip().lower() in ("1", "true", "yes", "on") and accounts:
+        listed = {name.strip().casefold() for name in accounts}
+        removed = [name for name in library.usernames() if name.casefold() not in listed and library.disable(name)]
+        if removed:
+            print(f"Accounts disabled: {', '.join(removed)}.", flush=True)
     if accounts:
         print(f"Accounts ready: {', '.join(sorted(accounts))}.", flush=True)
     return sorted(accounts)

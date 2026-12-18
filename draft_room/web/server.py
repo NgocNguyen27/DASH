@@ -1,7 +1,6 @@
 """Run the LeDAR web app with python app.py."""
 
 import argparse
-from collections import deque
 from concurrent.futures import ProcessPoolExecutor
 from contextlib import nullcontext
 from http.cookies import SimpleCookie
@@ -48,6 +47,19 @@ ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javasc
           **{f"/roles/{role.lower()}.png": (f"roles/{role.lower()}.png", "image/png") for role in ROLES}}
 
 
+def saved_champions(saved):
+    """Champion ids a stored series refers to."""
+    if not isinstance(saved, dict):
+        return []
+    games = [game for game in saved.get("games") or [] if isinstance(game, dict)]
+    actions = [action for group in [saved.get("actions") or [], *[game.get("actions") or [] for game in games]]
+               if isinstance(group, list) for action in group if isinstance(action, dict)]
+    config = saved.get("config") if isinstance(saved.get("config"), dict) else {}
+    lists = [config.get("comfort"), config.get("disabled")]
+    return ([action.get("id") for action in actions] + [cid for value in lists if isinstance(value, list) for cid in value]
+            + [config.get("plannedPick")])
+
+
 def champion_win_records(appearances):
     records = {}
     for champion, win in appearances:
@@ -66,43 +78,6 @@ class SupersededAnalysis(LibraryError):
         super().__init__(409, "A newer analysis request replaced this one.")
 
 
-class LoginLimiter:
-    """Slow down password guessing: failed sign-ins per client address and per username."""
-
-    def __init__(self, window=900, per_client=30, per_user=8):
-        self.window = window
-        self.limits = {"client": per_client, "user": per_user}
-        self.failures = {}
-        self.lock = Lock()
-
-    def _recent(self, key, now):
-        attempts = self.failures.get(key)
-        while attempts and attempts[0] <= now - self.window:
-            attempts.popleft()
-        if attempts is not None and not attempts:
-            del self.failures[key]
-            return 0
-        return len(attempts or ())
-
-    def check(self, client, user):
-        now = time.monotonic()
-        with self.lock:
-            if (self._recent(("client", client), now) >= self.limits["client"]
-                    or self._recent(("user", user), now) >= self.limits["user"]):
-                raise LibraryError(429, "Too many sign-in attempts. Wait a few minutes and try again.")
-
-    def fail(self, client, user):
-        now = time.monotonic()
-        with self.lock:
-            for key in (("client", client), ("user", user)):
-                self._recent(key, now)
-                self.failures.setdefault(key, deque()).append(now)
-
-    def clear(self, user):
-        with self.lock:
-            self.failures.pop(("user", user), None)
-
-
 class App:
     def __init__(self, origin, offline=False, runtime=RUNTIME, grid_path=GRID_DB, *, state=None,
                  analysis_executor=None, hosts=(), frame_ancestors="", trust_proxy=False):
@@ -113,7 +88,6 @@ class App:
         self.secure = origin.startswith("https://")
         self.frame_ancestors = frame_ancestors
         self.trust_proxy = trust_proxy
-        self.logins = LoginLimiter()
         state = runtime if state is None else state
         self.grid_path = grid_path
         self.analysis_executor = analysis_executor
@@ -198,6 +172,7 @@ class App:
             return {"seriesId": self.library.create(owner, state), "revision": 0}
         key = data["id"]
         saved, revision = self.library.load(owner, key)
+        self.catalog.ensure(saved_champions(saved))
         state = validate(saved, self.catalog)
         if path == "/api/series/open":
             return {**view(state, self.catalog), "seriesId": key, "revision": revision}
@@ -270,13 +245,6 @@ class Handler(BaseHTTPRequestHandler):
             # Embedded pages (such as a Hugging Face Space frame) need partitioned third-party cookies.
             return "HttpOnly; Secure; SameSite=None; Partitioned; Path=/"
         return "HttpOnly; SameSite=Lax; Path=/" + ("; Secure" if app.secure else "")
-
-    def client_address_key(self):
-        if self.server.app.trust_proxy:
-            forwarded = [part.strip() for part in self.headers.get("X-Forwarded-For", "").split(",") if part.strip()]
-            if forwarded:
-                return forwarded[-1]
-        return self.client_address[0]
 
     def request_host(self):
         app = self.server.app
@@ -378,16 +346,9 @@ class Handler(BaseHTTPRequestHandler):
             if target.path == "/api/draft":
                 self.json(200, app.draft(data, browser))
             elif target.path == "/api/account/login":
-                client = self.client_address_key()
-                name = data.get("username")
-                name = name.strip().casefold() if isinstance(name, str) else ""
-                app.logins.check(client, name)
-                try:
-                    user, session = app.library.authenticate(data.get("username"), data.get("password"))
-                except LibraryError:
-                    app.logins.fail(client, name)
-                    raise
-                app.logins.clear(name)
+                # No attempt limit: a demo favours never locking anyone out. Password checks are slow scrypt,
+                # and the library runs only a few at once.
+                user, session = app.library.authenticate(data.get("username"), data.get("password"))
                 app.library.sign_out(account)
                 self.json(200, {"user": user}, account=session)
             elif target.path == "/api/account/logout":
@@ -402,6 +363,7 @@ class Handler(BaseHTTPRequestHandler):
             elif target.path in ("/api/series/create", "/api/series/open", "/api/series/action", "/api/series/analysis"):
                 self.json(200, app.saved_series(target.path, data, self.owner(account), browser))
             elif target.path == "/auth/api-key":
+                self.owner(account)
                 browser = browser or token_urlsafe(32)
                 app.accounts.set_api_key(browser, data.get("key"), data.get("model", ""))
                 self.json(200, {"auth": app.accounts.status(browser)}, browser)
@@ -424,8 +386,33 @@ class Handler(BaseHTTPRequestHandler):
             traceback.print_exc()
             self.json(500, {"error": "LeDAR hit an internal error. Try again."})
 
-    do_GET = handle_request
-    do_POST = handle_request
+    def tracked_request(self):
+        # Count requests in progress so a shutdown can let them finish before the final backup.
+        server = self.server
+        lock = getattr(server, "active_lock", None)
+        if lock is None:
+            self.handle_request()
+            return
+        with lock:
+            server.active += 1
+        try:
+            self.handle_request()
+        finally:
+            with lock:
+                server.active -= 1
+
+    do_GET = tracked_request
+    do_POST = tracked_request
+
+
+def wait_for_requests(server, timeout):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with server.active_lock:
+            if not server.active:
+                return True
+        time.sleep(0.05)
+    return False
 
 
 def env_flag(name):
@@ -467,6 +454,7 @@ def main():
     pool = (ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"))
             if args.analysis_workers == 2 else nullcontext())
     with pool as executor, ThreadingHTTPServer((args.host, args.port), Handler) as server:
+        server.active, server.active_lock = 0, Lock()
         origin = public or f"http://127.0.0.1:{server.server_port}"
         server.app = App(origin, args.offline, state=STATE, analysis_executor=executor,
                          frame_ancestors=args.frame_ancestors.strip(), trust_proxy=args.trust_proxy)
@@ -479,8 +467,11 @@ def main():
         except KeyboardInterrupt:
             pass
         finally:
-            if snapshots and snapshots.flush():
-                print("Saved accounts and series before stopping.", flush=True)
+            if snapshots:
+                # Cloud Run allows 10 seconds after SIGTERM: let requests in progress commit, then save once more.
+                wait_for_requests(server, 8)
+                if snapshots.flush():
+                    print("Saved accounts and series before stopping.", flush=True)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,6 @@ import csv
 import io
 import json
 from pathlib import Path
-import random
 import re
 import sqlite3
 
@@ -45,42 +44,6 @@ def connect(path):
     return db
 
 
-def demo_db():
-    db = connect(":memory:")
-    rng = random.Random(24)
-    pools = {
-        "Cloud9 Kia": ["Aatrox Jax Renekton Ornn", "Vi Sejuani XinZhao Wukong", "Orianna Ahri Taliyah Azir",
-                       "Jinx Xayah Ezreal Kaisa", "Rakan Rell Nautilus Lulu"],
-        "FlyQuest": ["Gnar Renekton Rumble Ornn", "Sejuani Sejuani Vi XinZhao", "Azir Azir Ahri Orianna",
-                     "Kaisa Kaisa Kalista Xayah", "Rell Nautilus Rakan Renata"],
-        "Team Liquid Alienware": ["Jax Ksante Aatrox Gnar", "Vi Wukong LeeSin Sejuani", "Ahri Corki Orianna Taliyah",
-                                  "Xayah Kaisa Varus Jinx", "Nautilus Rakan Rell Braum"],
-        "LYON": ["Ambessa Gnar Kled Rumble", "Wukong Trundle Sejuani Vi", "Azir Orianna Viktor Ahri",
-                 "Varus Kaisa Lucian Xayah", "Alistar Nautilus Rell Bard"],
-    }
-    names = list(pools)
-    for i in range(48):
-        a, b = rng.sample(names, 2)
-        game = f"demo-{i + 1}"
-        db.execute("INSERT INTO games VALUES (?,?,?,?,?,?,?,?,?,?)",
-                   (game, f"demo-series-{i // 3}", f"{i:04}", i % 3 + 1, "Example", a, "blue", b, "red", 1))
-        occupied = set()
-        for team in (a, b):
-            for role in pools[team]:
-                eligible = [cid for cid in role.split() if cid not in occupied]
-                if eligible:
-                    cid = rng.choice(eligible)
-                    occupied.add(cid)
-                    db.execute("INSERT INTO moves VALUES (?,?,?,?)", (game, team, "pick", cid))
-        for team in (a, b):
-            for cid in rng.sample(["Yone", "Kalista", "Azir", "Rumble", "Skarner", "Caitlyn",
-                                   "Aurora", "Ksante", "Zeri", "Leblanc", "Ivern", "Gwen"], 5):
-                if cid not in occupied:
-                    occupied.add(cid)
-                    db.execute("INSERT INTO moves VALUES (?,?,?,?)", (game, team, "ban", cid))
-    return db
-
-
 def status(path):
     if not path.is_file():
         return {"games": 0, "teams": []}
@@ -111,11 +74,10 @@ def team_history(db, team, side, catalog, limit=36):
 
 def analytics_history(state, catalog, path):
     config = state["config"]
-    if config["source"] == "grid" and not status(path)["games"]:
+    if not status(path)["games"]:
         empty = {"games": 0, "ban_games": 0, "side": None, "picks": Counter(), "bans": Counter()}
         return empty, empty
-    db = (sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
-          if config["source"] == "grid" else demo_db())
+    db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
     try:
         return (team_history(db, config["team"], config["side"], catalog),

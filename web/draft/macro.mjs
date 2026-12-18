@@ -120,7 +120,6 @@ export function placeMeters(root) {
 }
 
 function missingPatterns(macro) {
-  if (macro.source === "demo") return "Synthetic demo · lane, jungle and vision patterns need the local GRID import.";
   if (macro.source === "missing") return "Build GRID macro scouting to add lane, jungle, roam and vision patterns.";
   return "Not enough GRID games with these champions to read a pattern.";
 }

@@ -1,7 +1,6 @@
 import {$, champName, escapeHtml, normalize, teamLogo, ui} from "./shared.mjs";
 
 const teamFields = [["team", "Team"], ["opponent", "Opponent"]];
-const customTeam = ":custom";
 const otherTeams = "Other teams";
 
 export function applyRanking(config, mode = "phase") {
@@ -18,20 +17,17 @@ export function rankingMode(config) {
 }
 
 function selectedTeam(form, name, suffix) {
-  const choice = form.elements["grid" + suffix].value;
-  return choice === customTeam ? form.elements[name].value : choice;
+  return form.elements["grid" + suffix].value;
 }
 
 function updateTeamField(form, name, suffix) {
-  const custom = form.elements["grid" + suffix].value === customTeam;
-  form.elements[name].disabled = !custom;
-  $("#demo" + suffix + "Field").hidden = !custom;
+  form.elements[name].value = selectedTeam(form, name, suffix);
   $("#grid" + suffix + "Logo").innerHTML = teamLogo(selectedTeam(form, name, suffix));
 }
 
+// Teams come from the imported GRID data, the only scouting source.
 function populateTeamChoices(form, currentNames) {
-  const usingGrid = form.elements.source.value === "grid" && ui.grid.teams.length > 0;
-  const names = usingGrid ? ui.grid.teams : Array.from(ui.teams.values(), team => team.name);
+  const names = ui.grid.teams;
   const alphabetical = (a, b) => a.localeCompare(b, "en", {sensitivity: "base"});
   const groups = new Map();
   for (const name of [...names].sort(alphabetical)) {
@@ -51,11 +47,8 @@ function populateTeamChoices(form, currentNames) {
       group.append(...groups.get(region).map(team => new Option(team, team)));
       select.append(group);
     }
-    if (!usingGrid) select.add(new Option("Custom team…", customTeam));
-    const previous = currentNames[name];
-    form.elements[name].value = previous;
-    select.value = names.find(team => team.toLowerCase() === previous.toLowerCase())
-      || (!usingGrid && previous ? customTeam : "");
+    const previous = currentNames[name] || "";
+    select.value = names.find(team => team.toLowerCase() === previous.toLowerCase()) || "";
     updateTeamField(form, name, suffix);
   }
 }
@@ -72,7 +65,6 @@ function updateDraftSettings(form) {
     element.hidden = locked;
     for (const control of element.querySelectorAll("select, input")) control.disabled = locked;
   }
-  if (!creating) for (const field of ["#demoTeamField", "#demoOpponentField"]) $(field).hidden = true;
   const notes = [];
   if (locks.sides) notes.push(lcsChoices ? "Map side and pick order follow Right of Choice after Game 1."
     : "Map side, pick order and rules are fixed while a draft is in progress.");
@@ -115,14 +107,17 @@ export function openSettings(config, creating = false) {
     : "Tournament rules and the ranking engine for this rehearsal.";
   showSettingsTab("match");
   $("#saveSettings").textContent = creating ? "Start series" : "Save settings";
-  for (const field of ["team","opponent","side","first","format","source","rules","patch"]) form.elements[field].value = config[field];
+  for (const field of ["team","opponent","side","first","format","rules","patch"]) form.elements[field].value = config[field];
   for (const field of ["comfort","disabled"]) form.elements[field].value = config[field].map(champName).join(", ");
   form.elements.plannedPick.value = config.plannedPick ? champName(config.plannedPick) : "";
   form.elements.fearless.checked = config.fearless;
   form.elements.rankingMode.value = rankingMode(config);
   populateTeamChoices(form, config);
   updateDraftSettings(form);
-  $("#settingsError").textContent = "";
+  const noData = !ui.grid.teams.length;
+  $("#settingsError").textContent = noData ? "No GRID data is imported yet. Import it and build the scouting files "
+    + "(see “Build the GRID data” in the README), then restart the app." : "";
+  $("#saveSettings").disabled = noData && creating;
   $("#settingsDialog").showModal();
 }
 
@@ -137,14 +132,8 @@ function readChampionList(raw) {
 export function bindSettings(operation, createSeries) {
   const settings = $("#settingsForm");
   $("#settingsButton").addEventListener("click", () => openSettings(ui.result?.state.config));
-  settings.elements.source.addEventListener("change", () => {
-    const names = Object.fromEntries(teamFields.map(([name, suffix]) =>
-      [name, selectedTeam(settings, name, suffix) || settings.elements[name].value]));
-    populateTeamChoices(settings, names);
-  });
   for (const [name, suffix] of teamFields) {
     settings.elements["grid" + suffix].addEventListener("change", () => updateTeamField(settings, name, suffix));
-    settings.elements[name].addEventListener("input", () => updateTeamField(settings, name, suffix));
   }
   settings.elements.rules.addEventListener("change", event => updateDraftSettings(event.target.form));
   const tabs = document.querySelector(".settings-tabs");
@@ -168,11 +157,14 @@ export function bindSettings(operation, createSeries) {
     try {
       const config = Object.fromEntries(fields);
       // Locked fields are disabled, so FormData skips them; keep their current values.
-      for (const field of ["side", "first", "rules", "patch", "format", "source"]) {
+      for (const field of ["side", "first", "rules", "patch", "format"]) {
         config[field] ??= form.elements[field].value;
       }
+      config.source = "grid";
+      const locked = form.dataset.creating !== "true";
       for (const [name, suffix] of teamFields) {
-        config[name] = selectedTeam(form, name, suffix);
+        // An existing series keeps its teams, even if the scouting source no longer lists them.
+        config[name] = locked ? ui.result.state.config[name] : selectedTeam(form, name, suffix);
         delete config["grid" + suffix];
       }
       if (config.team.trim().toLowerCase() === config.opponent.trim().toLowerCase()) {

@@ -235,8 +235,7 @@
         <div class="form-grid settings-panel" id="settings-panel-match" role="tabpanel" aria-labelledby="settings-tab-match">
           <label data-lock="series">Our team<span class="team-selector"><span id="gridTeamLogo" aria-hidden="true"></span><select name="gridTeam" required></select></span></label>
           <label data-lock="series">Opponent<span class="team-selector"><span id="gridOpponentLogo" aria-hidden="true"></span><select name="gridOpponent" required></select></span></label>
-          <label id="demoTeamField" hidden>Custom team name<input name="team" maxlength="60" required disabled></label>
-          <label id="demoOpponentField" hidden>Custom opponent name<input name="opponent" maxlength="60" required disabled></label>
+          <input type="hidden" name="team"><input type="hidden" name="opponent">
           <label data-lock="series">Series format<select name="format"><option value="1">Best of 1</option><option value="3">Best of 3</option><option value="5">Best of 5</option></select></label>
           <label data-lock="rules">Draft rules<select name="rules"><option value="lcs">LCS 2026 · Right of Choice</option><option value="manual">Manual side and pick order</option></select></label>
           <label data-lock="sides">Our map side<select name="side"><option value="blue">Blue</option><option value="red">Red</option></select></label>
@@ -248,7 +247,6 @@
           <p id="settingsLockedNote" class="sample full settings-note" hidden></p>
         </div>
         <div class="form-grid settings-panel" id="settings-panel-engine" role="tabpanel" aria-labelledby="settings-tab-engine" hidden>
-          <label class="full">Scouting data<select name="source"><option value="demo">Synthetic demo</option><option value="grid">Local GRID import</option></select></label>
           <label class="full">Draft ranking<select name="rankingMode">
             <option value="phase">Phase weights (default)</option>
             <optgroup label="Experimental scoring with phase weights">

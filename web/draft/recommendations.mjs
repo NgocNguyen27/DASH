@@ -10,6 +10,12 @@ function showLoading(host, message, error) {
   const title = folder && host.querySelector(":scope > .rec-title");
   const height = folder ? host.offsetHeight : 0;
   host.dataset.analysisState = state;
+  // Keep keyboard focus on the panel when the focused card is about to be replaced (for example after Enter
+  // recorded its pick), instead of letting it fall back to the page body.
+  if (host.contains(document.activeElement)) {
+    host.tabIndex = -1;
+    host.focus({preventScroll: true});
+  }
   host.innerHTML = error ? '<p class="sample">Analysis unavailable.</p>'
     : '<div class="recommendation-loading" role="status" aria-label="' + escapeHtml(message) + '">'
       + '<i class="rec-skeleton-title" aria-hidden="true"></i>'
@@ -197,8 +203,7 @@ export function renderRecommendations() {
   const {nextUs, recommendations, nextOpponent, opponentRecommendations, sample} = analysis;
   renderOptions("#recommendations", nextUs, recommendations);
   renderOptions("#opponentRecommendations", nextOpponent, opponentRecommendations, true);
-  const source = sample.source === "grid" ? "GRID" : "Synthetic demo";
-  const scout = sample.opponentGames + " opponent games in " + source;
+  const scout = sample.opponentGames + " opponent games in GRID";
   const ready = nextUs && next && next.side !== nextUs.side ? "Assumes the opponent’s projected moves first." : "";
   const mode = rankingMode(ui.result.state.config);
   const label = $("#settingsForm").elements.rankingMode.querySelector('option[value="' + mode + '"]')?.textContent;

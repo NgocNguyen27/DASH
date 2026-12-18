@@ -30,7 +30,7 @@ python app.py
 
 You can also add or reset one account from a terminal with `python -m draft_room.web.accounts set-password coach`, which asks for the password. `python -m draft_room.web.accounts list` lists usernames.
 
-Without GRID data the app runs on the **Synthetic demo** source. To use real match history, build the data first.
+LeDAR scouts from GRID match data only. Until the data is built, match settings explain how to import it and no series can start.
 
 ## Build the GRID data
 
@@ -66,7 +66,7 @@ python -m draft_room.backtests.tune_ranking ..\stl-hackathon-2026-grid-starter -
 python -m draft_room.backtests.outcome_ranking ..\stl-hackathon-2026-grid-starter --save-weights
 ```
 
-**4. Restart the app** and choose **Local GRID import** under **Scouting data** in match settings.
+**4. Restart the app.** The teams from the import appear in match settings.
 
 | Step | Writes | Used by the app for |
 | --- | --- | --- |
@@ -127,7 +127,7 @@ The January 24–October 13, 2026 replay used saved production weights for both 
 
 **Hybrid** uses draft history and the latest observed player pools to rank our choices. Picks consider our players' experience and bans consider the opposing lineup's experience. Opponent forecasts and simulated opponent turns use history without individual pools. The split follows the team across selection order and map-side changes.
 
-If GRID is unavailable, the snapshot is missing or mismatched, or the source is demo, the history modes use **Original** on both sides and show a notice. The saved preference remains intact. With history but no recorded lineup for a team, the model can still use sequence evidence.
+If GRID is unavailable, or the snapshot is missing or mismatched, the history modes use **Original** on both sides and show a notice. The saved preference remains intact. With history but no recorded lineup for a team, the model can still use sequence evidence.
 
 Run these commands in order from the project root after importing GRID. The first builds the local live snapshot. Restart the app to load it. The other two regenerate all baseline prefixes and compare all six modes.
 
@@ -398,7 +398,7 @@ The builder samples player positions every five seconds through 15:00 and ignore
 
 The reference games look for the exact five champions and drafts with one same-role, same-archetype replacement. When the sample is sparse they can also use drafts with two same-role, same-archetype replacements. Each recommendation labels its match counts and shows a match example.
 
-The GRID evidence compares what happened in our composition's wins and losses and scouts what worked for the opponent's composition. It uses first dragon, bot-lane kills and jungle kill credit before 12:00, kills near standing enemy outer turrets before 12:00, and top/jungle and bot/support gold around 15:00. Counts use games with telemetry for that metric. The tower signal identifies possible dive situations from player and turret positions. Composition reads are available in demo mode and when similar GRID drafts are scarce.
+The GRID evidence compares what happened in our composition's wins and losses and scouts what worked for the opponent's composition. It uses first dragon, bot-lane kills and jungle kill credit before 12:00, kills near standing enemy outer turrets before 12:00, and top/jungle and bot/support gold around 15:00. Counts use games with telemetry for that metric. The tower signal identifies possible dive situations from player and turret positions. Composition reads are available when similar GRID drafts are scarce.
 
 Build or refresh the macro evidence after importing GRID. Restart LeDAR to load the result.
 
@@ -491,7 +491,7 @@ The model receives the typed question, manually recorded draft and a locally com
 
 ## Import GRID history
 
-The default **Synthetic demo** source uses invented sample drafts. For official historical data, use a GRID checkout under a license that permits your use. The hackathon starter license was tied to the event period, including judging. Check your rights before using event data after that period. Keep the checkout outside the project, and keep the generated database in its ignored runtime directory.
+LeDAR uses GRID match history only. Use a GRID checkout under a license that permits your use. The hackathon starter license was tied to the event period, including judging. Check your rights before using event data after that period. Keep the checkout outside the project, and keep the generated database in its ignored runtime directory.
 
 ```powershell
 python -m draft_room.grid.history ..\stl-hackathon-2026-grid-starter --team 'Cloud9 Kia' --team 'FlyQuest' --max-series 40
@@ -499,9 +499,9 @@ python -m draft_room.grid.history ..\stl-hackathon-2026-grid-starter --team 'Clo
 
 To load every team in the checkout, run the same command with no `--team` filters and `--max-series 0`.
 
-The importer reads the series index and completed, valid game and roster metadata. It also reads Zstandard event feeds for bans when available. Games without a complete ban log still count for pick analysis. Re-importing a series replaces its entries. Reload and choose **Local GRID import** under **Scouting data**. Pick either team from the region-grouped roster in **Match settings** and save to load their respective scouting histories. Changing teams during an active series asks before clearing the draft and series results. The two teams can be from different leagues or have zero head-to-head games.
+The importer reads the series index and completed, valid game and roster metadata. It also reads Zstandard event feeds for bans when available. Games without a complete ban log still count for pick analysis. Re-importing a series replaces its entries. Restart the app. Pick either team from the region-grouped roster in **Match settings** and save to load their respective scouting histories. Changing teams during an active series asks before clearing the draft and series results. The two teams can be from different leagues or have zero head-to-head games.
 
-Team regions come from the regional competitions listed in GRID metadata. To refresh those regions for an existing import, run `python -m draft_room.grid.history ..\stl-hackathon-2026-grid-starter --team-directory-only`. This preserves the match database and its generated scouting artifacts. Synthetic demo settings also offer custom team names.
+Team regions come from the regional competitions listed in GRID metadata. To refresh those regions for an existing import, run `python -m draft_room.grid.history ..\stl-hackathon-2026-grid-starter --team-directory-only`. This preserves the match database and its generated scouting artifacts.
 
 Scouting uses up to 36 recent games per team and prefers the configured map side with at least eight games. The candidate shortlist weighs recent pick frequency, comfort champions, roles, engage, frontline, damage mix, curated pairings, and archive-wide GRID evidence. The final rank adds the current-game draft swing and Fearless pool adjustment. The [coaching instructions](COACHING.md) explain what the assistant looks for. [GRID schema](https://github.com/cloud9esports/stl-hackathon-2026-grid-starter) · [GRID license](https://github.com/cloud9esports/stl-hackathon-2026-grid-starter/blob/main/LICENSE.md)
 
@@ -531,6 +531,7 @@ To add or reset an account in a running container, run `docker exec -it ledar py
 | `LEDAR_TRUST_PROXY=1` | Behind a reverse proxy, read the client address and host from `X-Forwarded-For` and `X-Forwarded-Host`. |
 | `LEDAR_FRAME_ANCESTORS` | Origins allowed to embed the app in a frame, such as `https://huggingface.co`. Cookies then use `SameSite=None; Partitioned`. |
 | `LEDAR_ACCOUNTS` | JSON object of usernames and passwords, created or reset at every start. There is no public sign-up. |
+| `LEDAR_ACCOUNTS_ONLY=1` | Accounts not listed in `LEDAR_ACCOUNTS` can no longer sign in (their series are kept). Removing a name and restarting revokes it. |
 | `LEDAR_DEMO_USER`, `LEDAR_DEMO_PASSWORD` | One more account, for single-account setups. |
 | `LEDAR_STATE` | Writable folder for accounts and saved series (`/app/state` in the image). Mount a volume there to keep them across restarts. |
 | `LEDAR_BACKUP_BUCKET` | Cloud Storage bucket that keeps `series.sqlite3` when the container's disk is wiped, as on Cloud Run. The app restores it at startup, uploads after changes and again on shutdown, and refuses to start if the download fails. Needs one instance and a service account with object access to the bucket. |
@@ -538,7 +539,7 @@ To add or reset an account in a running container, run `docker exec -it ledar py
 | `LEDAR_DATA` | Folder with the database and built scouting files (`/app/data` in the image). |
 | `PORT`, `LEDAR_HOST` | Listening port and address (`7860` and `0.0.0.0` in the image). |
 
-Run a single container. Failed sign-ins are limited per client address and per username.
+Run a single container. Sign-in has no attempt limit, so nobody can be locked out; password checks are slow on purpose and only four run at once.
 
 ### Hugging Face Spaces
 

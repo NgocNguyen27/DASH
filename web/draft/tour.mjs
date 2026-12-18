@@ -1,4 +1,5 @@
 import {$, showNotice} from "./shared.mjs";
+import {closeTeamFlyouts} from "./coaching.mjs";
 import {showWorkspaceView} from "./macro.mjs";
 
 // Each step points at one part of the draft workspace. `view` opens the matching tab when the workspace is
@@ -110,9 +111,10 @@ const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const tour = {layer: null, index: 0, returnFocus: null, view: "", frame: 0};
 
 function visible(element) {
-  if (!element || element.closest("[hidden]")) return false;
+  if (!element || element.closest("[hidden]") || getComputedStyle(element).visibility === "hidden") return false;
   const rect = element.getBoundingClientRect();
-  return rect.width > 0 && rect.height > 0;
+  // Off-canvas panels (the phone games menu) keep their size but sit outside the viewport.
+  return rect.width > 0 && rect.height > 0 && rect.right > 4 && rect.left < window.innerWidth - 4;
 }
 
 function stepTarget(step) {
@@ -143,21 +145,32 @@ function build() {
   layer.querySelector(".tour-skip").addEventListener("click", closeTour);
   layer.querySelector(".tour-back").addEventListener("click", () => go(tour.index - 1));
   layer.querySelector(".tour-next").addEventListener("click", () => go(tour.index + 1));
-  layer.addEventListener("keydown", onKey);
+  // Clicking the dimmed page must not strand keyboard focus behind the overlay.
+  layer.addEventListener("pointerdown", event => {
+    if (!event.target.closest(".tour-card")) event.preventDefault();
+  });
   return layer;
 }
 
 function onKey(event) {
+  if (!tour.layer) return;
+  // Listened for on the document while the tour is open; handled keys stop here so the page behind
+  // (popups, dialogs) does not react too.
   if (event.key === "Escape") {
     event.preventDefault();
+    event.stopPropagation();
     closeTour();
-  } else if (event.key === "ArrowRight" && !event.target.matches("input, select, textarea")) {
+  } else if (event.key === "ArrowRight" || event.key === "ArrowLeft") {
     event.preventDefault();
-    go(tour.index + 1);
-  } else if (event.key === "ArrowLeft" && !event.target.matches("input, select, textarea")) {
-    event.preventDefault();
-    go(tour.index - 1);
+    event.stopPropagation();
+    go(tour.index + (event.key === "ArrowRight" ? 1 : -1));
   } else if (event.key === "Tab") {
+    const card = tour.layer.querySelector(".tour-card");
+    if (!card.contains(document.activeElement)) {
+      event.preventDefault();
+      card.querySelector(".tour-next").focus();
+      return;
+    }
     const focusable = [...tour.layer.querySelectorAll(".tour-card button:not([hidden]):not(:disabled)")];
     const first = focusable[0];
     const last = focusable[focusable.length - 1];
@@ -169,6 +182,12 @@ function onKey(event) {
       first.focus();
     }
   }
+}
+
+// While the tour is open, keep focus inside its card even if something else grabs it.
+function onFocusIn(event) {
+  const card = tour.layer?.querySelector(".tour-card");
+  if (card && !card.contains(event.target)) card.querySelector(".tour-next").focus({preventScroll: true});
 }
 
 function place() {
@@ -257,13 +276,17 @@ function go(index) {
 
 export function startTour() {
   if (tour.layer || $("#draftScreen").hidden) return;
-  for (const flyout of document.querySelectorAll(".team-flyout[open]")) flyout.open = false;
+  closeTeamFlyouts();
+  // On phones the games menu covers the board; close it so every step is visible.
+  if ($("#seriesMenuButton")?.getAttribute("aria-expanded") === "true") $("#seriesMenuBackdrop").click();
   tour.returnFocus = document.activeElement;
   tour.view = $(".workspace").dataset.view || "board";
   tour.layer = build();
   document.body.append(tour.layer);
   window.addEventListener("resize", schedulePlace);
   window.addEventListener("scroll", schedulePlace, true);
+  document.addEventListener("keydown", onKey, true);
+  document.addEventListener("focusin", onFocusIn);
   try {
     localStorage.setItem(SEEN_KEY, "1");
   } catch {
@@ -278,6 +301,8 @@ export function closeTour() {
   tour.layer = null;
   window.removeEventListener("resize", schedulePlace);
   window.removeEventListener("scroll", schedulePlace, true);
+  document.removeEventListener("keydown", onKey, true);
+  document.removeEventListener("focusin", onFocusIn);
   window.cancelAnimationFrame(tour.frame);
   showWorkspaceView(tour.view);
   const finish = () => layer.remove();
@@ -289,7 +314,7 @@ export function closeTour() {
     window.setTimeout(finish, 260);
   }
   const back = tour.returnFocus;
-  (back && document.contains(back) && !back.closest("[hidden]") ? back : $("#tourButton"))?.focus({preventScroll: true});
+  (back && back !== document.body && document.contains(back) && !back.closest("[hidden]") ? back : $("#tourButton"))?.focus({preventScroll: true});
 }
 
 // Offer the tour once per browser, the first time a draft workspace opens.

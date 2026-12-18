@@ -13,7 +13,7 @@ ACTIONS = [(phase + 1, kind, order) for phase, (kind, sides) in enumerate(PHASES
 
 def default_state():
     return {"config": {"team": "Cloud9 Kia", "opponent": "FlyQuest", "side": "blue",
-                       "first": "blue", "format": 3, "fearless": True, "source": "demo",
+                       "first": "blue", "format": 3, "fearless": True, "source": "grid",
                        "comfort": [], "disabled": [], "rules": "manual", "patch": "", "plannedPick": "",
                        "rotation": True, "responses": True, "playerPools": True, "hybrid": True,
                        "executionRanking": False, "contextual": True, "banImpact": False,
@@ -132,7 +132,7 @@ def _clean_config(raw, catalog):
         raise ValueError("Choose best of 1, 3, or 5.")
     # Restore explicit rankings, including saves predating the expanded shortlist.
     config.update(format=value, rotation=raw.get("rotation", True) is True, fearless=raw.get("fearless", True) is True,
-                  source="grid" if raw.get("source") == "grid" else "demo")
+                  source="grid")  # GRID is the only scouting source; older demo saves move to it.
     config["responses"] = config["rotation"] and raw.get("responses", "rotation" not in raw) is True
     config["playerPools"] = raw.get("playerPools", True) is True
     config["hybrid"] = (config["responses"] and config["playerPools"]
@@ -222,13 +222,17 @@ def validate(raw, catalog):
 
 COMMAND = re.compile(
     r"^\s*(?:(our team|our|ours|we|us|enemy|opponent|they|them|blue|red)\s+)?"
-    r"(?:lock in\s+)?(bann?ed|banns?|banning|ban|picked|picks?|picking)\s+"
+    r"(?:lock in\s+)?(bann?ed|banning|bann?s?|picked|picking|picks?)\s+"
     r"(?:(?:champion|champ)\s+)?(.+?)\s*[.!]?\s*$", re.I,
 )
 
 
 def chat_moves(state, message, catalog):
-    parts = re.split(r"\s*(?:,|;|\n|\bthen\b|\band\s+(?=(?:opponent|enemy|we|our|blue|red|pick|ban)\b))\s*", message, flags=re.I)
+    # A question ("ban Ahri?", "pick Jinx or Kaisa?") asks for advice; it never records a move.
+    if message.strip().endswith("?"):
+        return []
+    parts = re.split(r"\s*(?:,|;|\n|\bthen\b|\band\s+(?=(?:opponent|enemy|we|us|our|ours|they|them|blue|red|pick|ban)\b))\s*",
+                     message, flags=re.I)
     initial_side = None
     moves = []
     for part in filter(None, parts):

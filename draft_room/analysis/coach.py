@@ -488,7 +488,7 @@ def recommendation_reasons(row, scouting, home, enemy, config):
     late = row["pickStage"] == "Late pick"
     actor = config["team"] if pick else config["opponent"]
     sample = home if pick else enemy
-    source = "recent GRID games" if config["source"] == "grid" else "demo games"
+    source = "recent GRID games"
     count, games = sample["picks"].get(cid, 0), sample["games"]
     stages = row["stageReasons"]
     signals = row["scoutingReasons"]
@@ -514,8 +514,7 @@ def recommendation_reasons(row, scouting, home, enemy, config):
         add("Team familiarity" if pick else "Opponent priority",
             f"{actor} picked it in {count}/{games} {source} ({count / games:.0%}).")
 
-    record = ("GRID win-rate data is unavailable." if config["source"] == "grid"
-              else "Win-rate data is unavailable in demo mode.")
+    record = "GRID win-rate data is unavailable."
     context = True
     if scouting:
         team_record = scouting.record(actor.casefold(), cid)
@@ -745,8 +744,14 @@ def score_options(state, catalog, home, enemy, current, matchup, scouting, polic
                                       scouting, policies, role_data, trace=True, projection_cache=projection_cache)
     future = future_games(state)
 
+    # Options are projected from `prefix`, which holds the forecast opponent moves before our turn. Measure their
+    # draft edge and Fearless effects against the same prefix, not the greedy line behind the board's score.
+    option_baseline = baseline
+    if current and len(prefix["actions"]) > start:
+        option_baseline = projected_factors(prefix, catalog, home, enemy, matchup, projection_cache)
+
     def project(cid):
-        return project_option(prefix, cid, catalog, home, enemy, matchup, baseline, future, projection_cache)
+        return project_option(prefix, cid, catalog, home, enemy, matchup, option_baseline, future, projection_cache)
 
     if config.get("rotation") and (responses or not config.get("responses")):
         if responses and responses.get("contextual") and config.get("expanded"):
@@ -896,7 +901,7 @@ def analyze(state, catalog, db_path, model=None, scouting_data=None, policies=No
             guesses = []
             rotation_lines(opponent, catalog, enemy, home, role_data, [],
                            responses=role_data["responses"], forecast=guesses)
-            forecast = [{"id": cid, "count": counts[cid], "games": total} for cid in guesses]
+            forecast = [{"id": cid, "count": counts[cid], "games": total, "model": True} for cid in guesses]
     opponent_result = None
     if opponent_future is not None:
         try:
@@ -951,11 +956,14 @@ def report(state, analysis, catalog):
         lines.append(f"Alternatives: {alternatives}.")
     if analysis["forecast"]:
         rival = analysis["forecast"][0]
-        lines.append(f"Opponent watch: {catalog.name(rival['id'])} appeared in {rival['count']}/{rival['games']} sampled drafts for their current action.")
+        if rival["count"]:
+            lines.append(f"Opponent watch: {catalog.name(rival['id'])} appeared in {rival['count']}/{rival['games']} sampled drafts for their current action.")
+        else:
+            # The response model can forecast a champion this team has not drafted in the sample.
+            lines.append(f"Opponent watch: {catalog.name(rival['id'])} is the forecast's top read for their current action,"
+                         f" though it does not appear in their {rival['games']} sampled drafts.")
     sample = analysis["sample"]
-    if sample["source"] == "demo":
-        lines.append("Historical counts are from the synthetic demo dataset.")
-    elif not sample["opponentGames"]:
+    if not sample["opponentGames"]:
         lines.append("No imported scouting games for this opponent. GRID-wide records may still apply.")
     elif sample["opponentGames"] < 8:
         lines.append("Small opponent sample. Treat its frequencies as weak evidence.")

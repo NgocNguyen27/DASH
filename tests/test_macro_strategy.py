@@ -7,7 +7,7 @@ from zstandard import ZstdCompressor
 
 from draft_room.analysis.macro_strategy import analyze_macro
 from draft_room.domain.champions import Catalog, ROLES
-from draft_room.domain.state import default_state, next_move, transition
+from draft_room.domain.state import default_state, next_move, transition, validate
 from draft_room.grid.macro_scouting import OUTER_TURRETS, observations, read_feed
 from draft_room.web.server import App
 
@@ -90,7 +90,7 @@ class MacroStrategyTest(unittest.TestCase):
         self.assertEqual(result["warnings"][0]["title"], "Watch for an early dive")
         self.assertEqual(result["warnings"][0]["evidence"], "3/3 opponent wins")
 
-    def test_game_plan_appears_for_ten_locks_and_respects_the_scouting_source(self):
+    def test_game_plan_appears_for_ten_locks_and_uses_grid(self):
         app = App("http://127.0.0.1:8765", True, self.root, self.root / "grid.sqlite3")
         app.macro_scouting = [historic("archived", OURS, True, firstDrake=True, firstDrakeAt=407)]
         state = default_state()
@@ -104,8 +104,8 @@ class MacroStrategyTest(unittest.TestCase):
         self.assertEqual(final["source"], "grid")
         self.assertEqual(final["wins"][0]["example"]["game"], "archived")
         self.assertFalse(final["wins"][0]["repeated"])
-        demo = app.full_state({**state, "config": {**state["config"], "source": "demo"}})["analysis"]["macroStrategy"]
-        self.assertEqual(demo["source"], "demo")
-        self.assertEqual(demo["wins"], [])
+        # GRID is the only scouting source: series saved with the retired demo source load as GRID.
+        migrated = validate({**state, "config": {**state["config"], "source": "demo"}}, app.catalog)
+        self.assertEqual(migrated["config"]["source"], "grid")
         transition(state, {"type": "undo"}, app.catalog)
         self.assertIsNone(app.full_state(state)["analysis"]["macroStrategy"])
