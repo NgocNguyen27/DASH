@@ -7,7 +7,7 @@ from draft_room.analysis.coach import CandidateSlate, rank_option
 from draft_room.analysis.match_model import grid_database_signature
 from draft_room.analysis.ranking_policy import FINAL_KEYS, FINAL_VERSION, LEGACY, load_final_ranking, with_final
 from draft_room.analysis.recommend_evidence import CATEGORIES
-from draft_room.backtests.outcome_ranking import adopted, per_series, rank_of, summarize
+from draft_room.backtests.outcome_ranking import adopted, per_series, rank_of, save_final, split_point, summarize
 
 
 def candidate(cid, fit, lane=0.0, swing=0.0):
@@ -71,18 +71,61 @@ class OutcomeRankingTest(unittest.TestCase):
             database.write_bytes(b"other import")
             self.assertEqual(load_final_ranking(path, database), {})
 
-    def test_adoption_needs_an_agreement_gain_without_a_win_loss(self):
-        live = {**WEIGHTS}
-        tuned = {**WEIGHTS, "fit": .5}
+    def adoption_result(self, gate_top3, gate_close, holdout_change=.01, holdout_close=(-.01, .02)):
+        live, tuned = {**WEIGHTS}, {**WEIGHTS, "fit": .5}
+        searched = {"weights": tuned, "intervals": {"top3": [.05, .09], "close_win_gap": [.01, .03]}}
+        return {"live": live, "search": {"Agreement": searched}, "validation": {"Agreement": searched},
+                "gate": {"Agreement": {"weights": tuned,
+                                       "intervals": {"top3": gate_top3, "close_win_gap": gate_close}}},
+                "holdout": {"Agreement": {"weights": tuned, "live": {"top3": .5},
+                                          "candidate": {"top3": .5 + holdout_change},
+                                          "intervals": {"top3": [-.01, .03], "close_win_gap": list(holdout_close)}}}}
 
-        def result(top3, close):
-            return {"live": live, "validation": {"Agreement": {"weights": tuned, "intervals": {
-                "top3": top3, "close_win_gap": close}}}}
+    def test_adoption_needs_a_later_validation_gain_without_a_win_loss(self):
+        self.assertEqual(adopted(self.adoption_result([.006, .02], [-.006, .014])), WEIGHTS | {"fit": .5})
+        self.assertIsNone(adopted(self.adoption_result([-.001, .02], [-.006, .014])))
+        self.assertIsNone(adopted(self.adoption_result([.006, .02], [-.02, -.001])))
 
-        self.assertEqual(adopted(result([.006, .02], [-.006, .014])), tuned)
-        self.assertIsNone(adopted(result([-.001, .02], [-.006, .014])))
-        self.assertIsNone(adopted(result([.006, .02], [-.02, -.001])))
+    def test_search_period_gain_alone_is_not_enough(self):
+        # The searched series always look better; only the later, unsearched series may pass the gate.
+        result = self.adoption_result([-.004, .012], [0.0, .02])
+        self.assertGreater(result["search"]["Agreement"]["intervals"]["top3"][0], 0)
+        self.assertIsNone(adopted(result))
 
+    def test_holdout_must_not_contradict_the_gate(self):
+        self.assertEqual(adopted(self.adoption_result([.006, .02], [-.006, .014], holdout_change=0.0)),
+                         WEIGHTS | {"fit": .5})
+        self.assertIsNone(adopted(self.adoption_result([.006, .02], [-.006, .014], holdout_change=-.002)))
+        self.assertIsNone(adopted(self.adoption_result([.006, .02], [-.006, .014], holdout_close=(-.03, -.002))))
+
+    def test_unchanged_weights_are_never_adopted(self):
+        result = self.adoption_result([.006, .02], [-.006, .014])
+        result["gate"]["Agreement"]["weights"] = result["live"]
+        self.assertIsNone(adopted(result))
+
+    def test_split_keeps_series_whole_and_in_order(self):
+        series = [11, 10, 10, 12, 13, 13, 13, 14, 15, 15]
+        gate = split_point(series)
+        self.assertEqual(gate, 13)
+        earlier, later = {s for s in series if s < gate}, {s for s in series if s >= gate}
+        self.assertFalse(earlier & later)
+        self.assertLess(max(earlier), min(later))
+        self.assertEqual(split_point([]), 0)
+        self.assertEqual(split_point([7]), 7)
+
+    def test_saved_weights_record_gate_and_holdout_evidence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            database, path = Path(temp) / "grid.sqlite3", Path(temp) / "final.json"
+            database.write_bytes(b"grid")
+            passing = self.adoption_result([.006, .02], [-.006, .014])
+            failing = self.adoption_result([.006, .02], [-.006, .014], holdout_change=-.01)
+            saved = save_final({"kinds": {"pick": passing, "ban": failing}}, database, path)
+            self.assertEqual(saved, {"pick": WEIGHTS | {"fit": .5}})
+            saved = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual(set(saved["weights"]), {"pick"})
+            self.assertEqual(saved["validation"]["pick"], passing["gate"]["Agreement"])
+            self.assertEqual(saved["holdout"]["pick"], passing["holdout"]["Agreement"])
+            self.assertEqual(saved["search"]["pick"], passing["search"]["Agreement"])
 
 if __name__ == "__main__":
     unittest.main()

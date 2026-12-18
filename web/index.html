@@ -81,19 +81,17 @@
       </div>
     </aside>
     <div class="series-board">
-    <div id="notice" class="notice" role="status" hidden></div>
     <section class="card flow" aria-label="Draft progress">
       <div class="flow-top">
         <div><span id="turnPill" class="turn-pill">GAME 1</span><h2 id="turnTitle" aria-live="polite" aria-atomic="true">Loading draft</h2></div>
         <div class="flow-actions">
           <button type="button" class="button ghost" id="undoButton" disabled>↶ Undo</button>
           <button type="button" class="button ghost" id="clearButton" disabled>Clear draft</button>
-          <button type="button" class="button accent" id="completeButton" hidden>Record result</button>
         </div>
       </div>
       <div id="rightOfChoice" class="right-of-choice" hidden>
         <p id="choicePrompt" role="status"></p>
-        <div id="choiceActions" class="choice-actions"></div>
+        <button type="button" id="openChoice" class="button accent">Choose side and order</button>
       </div>
       <div id="steps" class="steps" aria-label="Tournament pick and ban sequence"></div>
     </section>
@@ -166,7 +164,7 @@
               <div class="composition-filter">
                 <select id="compositionFilter" aria-label="Composition"><option value="">All traits</option></select>
               </div>
-              <label class="available"><input type="checkbox" id="availableOnly" checked> Available only</label>
+              <label class="available"><input type="checkbox" id="availableOnly"> Available only</label>
             </div>
           </div>
           <section id="fearlessTray" class="fearless-tray" aria-label="Champions locked by Fearless Draft" hidden></section>
@@ -184,6 +182,13 @@
           </div>
           <button type="button" id="retryGamePlan" class="button subtle" hidden>Retry analysis</button>
         </section>
+        <div id="resultCta" class="result-cta" hidden>
+          <button type="button" id="recordResult" class="result-cta-button" aria-haspopup="dialog" aria-controls="resultDialog">
+            <span class="cta-icon" aria-hidden="true"><i></i></span>
+            <span class="cta-text"><strong id="resultCtaTitle">Record result</strong><small id="resultCtaHint">Pick the winner and set up the next game</small></span>
+            <span class="cta-arrow" aria-hidden="true"></span>
+          </button>
+        </div>
       </section>
       <div class="side-column opponent-column">
         <article id="opponentTeam" class="team card" aria-label="Opponent draft"></article>
@@ -199,7 +204,7 @@
   </main>
   <dialog id="coachDialog" class="coach" aria-labelledby="coachTitle">
     <div class="dialog-head">
-      <div><h2 id="coachTitle">Draft room</h2><p>Explore scenarios without changing the board.</p></div>
+      <div><h2 id="coachTitle">Draft room</h2><p id="coachSubtitle">Explore scenarios without changing the board.</p></div>
       <button type="button" class="button ghost close-dialog" aria-label="Close draft tools">×</button>
     </div>
     <nav id="coachNav" aria-label="Draft tools"></nav>
@@ -218,21 +223,30 @@
   </dialog>
   <dialog id="settingsDialog" aria-labelledby="settingsTitle">
     <form id="settingsForm">
-      <header class="dialog-head"><div><h2 id="settingsTitle">Match settings</h2><p>Choose the teams and tournament rules for this rehearsal.</p></div><button type="button" class="button ghost close-dialog" aria-label="Close settings">×</button></header>
+      <header class="dialog-head"><div><h2 id="settingsTitle">Match settings</h2><p id="settingsSubtitle">Tournament rules and the ranking engine for this rehearsal.</p></div><button type="button" class="button ghost close-dialog" aria-label="Close settings">×</button></header>
+      <div id="settingsSummary" class="settings-summary" hidden></div>
+      <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+        <button type="button" role="tab" id="settings-tab-match" data-settings-tab="match" aria-controls="settings-panel-match" aria-selected="true">Match</button>
+        <button type="button" role="tab" id="settings-tab-engine" data-settings-tab="engine" aria-controls="settings-panel-engine" aria-selected="false" tabindex="-1">Engine</button>
+      </div>
       <div class="settings-body">
-        <div class="form-grid">
-          <label>Our team<span class="team-selector"><span id="gridTeamLogo" aria-hidden="true"></span><select name="gridTeam" required></select></span></label>
-          <label>Opponent<span class="team-selector"><span id="gridOpponentLogo" aria-hidden="true"></span><select name="gridOpponent" required></select></span></label>
+        <div class="form-grid settings-panel" id="settings-panel-match" role="tabpanel" aria-labelledby="settings-tab-match">
+          <label data-lock="series">Our team<span class="team-selector"><span id="gridTeamLogo" aria-hidden="true"></span><select name="gridTeam" required></select></span></label>
+          <label data-lock="series">Opponent<span class="team-selector"><span id="gridOpponentLogo" aria-hidden="true"></span><select name="gridOpponent" required></select></span></label>
           <label id="demoTeamField" hidden>Custom team name<input name="team" maxlength="60" required disabled></label>
           <label id="demoOpponentField" hidden>Custom opponent name<input name="opponent" maxlength="60" required disabled></label>
-          <label>Our map side<select name="side"><option value="blue">Blue</option><option value="red">Red</option></select></label>
-          <label>First draft pick<select name="first"><option value="blue">Blue side</option><option value="red">Red side</option></select></label>
-          <label>Series format<select name="format"><option value="1">Best of 1</option><option value="3">Best of 3</option><option value="5">Best of 5</option></select></label>
-          <label>Scouting data<select name="source"><option value="demo">Synthetic demo</option><option value="grid">Local GRID import</option></select></label>
-          <label>Draft rules<select name="rules"><option value="lcs">LCS 2026 · Right of Choice</option><option value="manual">Manual side and pick order</option></select></label>
-          <label>Tournament patch<select name="patch" aria-describedby="patchHelp"></select></label>
-          <p id="patchHelp" class="sample full">Choose the event’s patch to apply LCS champion restrictions. Add event-specific disables below.</p>
-          <label class="check full"><input type="checkbox" name="fearless"> Full Fearless Draft <small>Prior picks by both teams are unavailable across the series.</small></label>
+          <label data-lock="series">Series format<select name="format"><option value="1">Best of 1</option><option value="3">Best of 3</option><option value="5">Best of 5</option></select></label>
+          <label data-lock="rules">Draft rules<select name="rules"><option value="lcs">LCS 2026 · Right of Choice</option><option value="manual">Manual side and pick order</option></select></label>
+          <label data-lock="sides">Our map side<select name="side"><option value="blue">Blue</option><option value="red">Red</option></select></label>
+          <label data-lock="sides">First draft pick<select name="first"><option value="blue">Blue side</option><option value="red">Red side</option></select></label>
+          <label data-lock="patch">Tournament patch<select name="patch" aria-describedby="patchHelp"></select></label>
+          <p id="patchHelp" class="sample full" data-lock="patch">Choose the event’s patch to apply LCS champion restrictions. Add event-specific disables below.</p>
+          <label class="check full" data-lock="series"><input type="checkbox" name="fearless"> Full Fearless Draft <small>Prior picks by both teams are unavailable across the series.</small></label>
+          <label class="full">Event-disabled champions <span class="muted">(optional)</span><input name="disabled" placeholder="Champion names, separated by commas"></label>
+          <p id="settingsLockedNote" class="sample full settings-note" hidden></p>
+        </div>
+        <div class="form-grid settings-panel" id="settings-panel-engine" role="tabpanel" aria-labelledby="settings-tab-engine" hidden>
+          <label class="full">Scouting data<select name="source"><option value="demo">Synthetic demo</option><option value="grid">Local GRID import</option></select></label>
           <label class="full">Draft ranking<select name="rankingMode">
             <option value="phase">Phase weights (default)</option>
             <optgroup label="Experimental scoring with phase weights">
@@ -246,7 +260,6 @@
           </select><small>Why? shows available strategy evidence and pick packages. Only the selected experiment adds them to the score.</small></label>
           <label class="full">Our comfort champions <span class="muted">(optional)</span><input name="comfort" placeholder="Azir, Vi, Rakan"></label>
           <label class="full">Planned pick to protect <span class="muted">(optional)</span><input name="plannedPick" placeholder="Champion name"></label>
-          <label class="full">Event-disabled champions <span class="muted">(optional)</span><input name="disabled" placeholder="Champion names, separated by commas"></label>
         </div>
       </div>
       <div class="form-error" id="settingsError" role="alert"></div>
@@ -260,11 +273,15 @@
     </div>
     <div id="gamePlanHeadline" class="plan-headline"></div>
     <div id="gamePlanTabs" class="plan-tabs" role="tablist" aria-label="Game plan categories"></div>
-    <div id="gamePlanBody" class="plan-body" role="tabpanel" tabindex="0"></div>
+    <div class="plan-layout">
+      <section id="riftStage" class="rift-stage" aria-label="Summoner's Rift map"></section>
+      <div id="gamePlanBody" class="plan-body" role="tabpanel" tabindex="0"></div>
+    </div>
   </dialog>
-  <dialog id="resultDialog" aria-labelledby="resultTitle">
-    <div class="dialog-head"><div><h2 id="resultTitle">Record game result</h2><p>Choose the winner to advance the series.</p></div><button type="button" class="button ghost close-dialog" aria-label="Close results">×</button></div>
-    <div class="result-actions"><button type="button" class="button subtle" data-winner="us"></button><button type="button" class="button subtle" data-winner="them"></button></div>
+  <dialog id="resultDialog" class="result-dialog" aria-labelledby="resultTitle">
+    <div class="dialog-head"><div><h2 id="resultTitle">Record result</h2><p id="resultSubtitle"></p></div><button type="button" class="button ghost close-dialog" aria-label="Close">×</button></div>
+    <div id="resultBody" class="result-body"></div>
+    <p class="form-error" id="resultError" role="alert"></p>
   </dialog>
   <dialog id="historyDialog" aria-labelledby="historyTitle">
     <div class="dialog-head"><div><h2 id="historyTitle"></h2><p id="historySubtitle"></p></div><button type="button" class="button ghost close-dialog" aria-label="Close game history">×</button></div>

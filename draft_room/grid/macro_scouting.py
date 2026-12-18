@@ -34,6 +34,11 @@ EVENTS = GAME_BOUNDARIES | {
 }
 NEAR_FIFTEEN = re.compile(r'"currentSeconds"\s*:\s*(?:85[5-9]|8[6-9]\d|900)(?=[,.}\s])')
 EVENT_LINE = re.compile("|".join(re.escape(json.dumps(kind)) for kind in sorted(EVENTS)))
+# Lines whose every clock is past GOLD_END are parsed only for events that still count then: purchases, scuttles
+# and player snapshots stop at GOLD_END. EARLY_CLOCK is a superset (900.5 also matches).
+LATE_EVENT = re.compile(r'"type"\s*:\s*"(?:%s)"' % "|".join(
+    re.escape(kind) for kind in sorted(EVENTS - {"player-purchased-item", "player-killed-BTierNPC"})))
+EARLY_CLOCK = re.compile(r'"currentSeconds"\s*:\s*(?:-|(?:900|[1-8]\d\d|\d\d?)(?!\d))')
 OUTER_TURRETS = {f"{side}-turret-{role}-1": side for side in ("blue", "red") for role in ("top", "mid", "bot")}
 TURRET_LANES = {"top": "Top", "mid": "Mid", "bot": "Bot"}
 TRINKETS = {"Oracle Lens", "Farsight Alteration", "Stealth Ward"}
@@ -169,7 +174,8 @@ def read_feed(path, targets):
     session = 0
     with zstandard.open(path, "rt", encoding="utf-8") as stream:
         for line in stream:
-            if not ('"position"' in line or EVENT_LINE.search(line) or NEAR_FIFTEEN.search(line)):
+            if not (EARLY_CLOCK.search(line) and ('"position"' in line or EVENT_LINE.search(line)
+                                                  or NEAR_FIFTEEN.search(line)) or LATE_EVENT.search(line)):
                 continue
             for event in json.loads(line).get("events", ()):
                 kind = event["type"]
@@ -186,7 +192,8 @@ def read_feed(path, targets):
                         if kind == "player-killed-player":
                             results.setdefault(key, GameEvents()).missing_kill_position = True
                         continue
-                    record = results.setdefault(key, GameEvents())
+                    if (record := results.get(key)) is None:
+                        record = results[key] = GameEvents()
                     players, junglers = targets[key]
                     target = str((event.get("target") or {}).get("id"))
                     if (kind == "series-started-game" and target == key[1]) or (

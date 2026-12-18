@@ -9,17 +9,17 @@ ROLES = ("Top", "Jungle", "Mid", "Bot", "Support")
 
 # Curated starting points for coaching heuristics. Roles are approximate.
 ROLE_POOLS = {
-    "Top": "Aatrox Ambessa Aurora Camille Chogath Darius DrMundo Fiora Gangplank Gnar Gragas Gwen Illaoi Irelia Jax Jayce Kennen KSante Malphite Mordekaiser Nasus Olaf Ornn Pantheon Poppy Renekton Riven Rumble Sett Shen Singed Sion Smolder TahmKench Teemo Trundle Tryndamere Udyr Urgot Vayne Vladimir Volibear Warwick Wukong Yone Yorick Zac",
-    "Jungle": "Amumu Belveth Brand Briar Diana Ekko Elise Evelynn Fiddlesticks Graves Hecarim Ivern JarvanIV Jax Karthus Kayn Khazix Kindred LeeSin Lillia MasterYi Nidalee Nocturne Nunu Olaf Pantheon Poppy Rammus RekSai Rengar Sejuani Shaco Shyvana Skarner Taliyah Trundle Udyr Vi Viego Volibear Warwick Wukong XinZhao Zac",
-    "Mid": "Ahri Akali Akshan Anivia Annie AurelionSol Aurora Azir Cassiopeia Corki Diana Ekko Fizz Galio Gragas Hwei Irelia Jayce Kassadin Katarina Kennen Leblanc Lissandra Lux Malzahar Mel Naafiri Neeko Orianna Qiyana Ryze Smolder Swain Sylas Syndra Taliyah Talon Tristana TwistedFate Veigar Velkoz Vex Viktor Vladimir Xerath Yasuo Yone Zed Ziggs Zoe",
-    "Bot": "Aphelios Ashe Caitlyn Corki Draven Ezreal Jhin Jinx Kaisa Kalista KogMaw Lucian MissFortune Nilah Samira Senna Sivir Smolder Tristana Twitch Varus Vayne Xayah Zeri Ziggs",
-    "Support": "Alistar Ashe Bard Blitzcrank Braum Janna Karma Leona Lulu Lux Maokai Milio Morgana Nami Nautilus Neeko Pantheon Poppy Pyke Rakan Rell Renata Senna Seraphine Sona Soraka Swain TahmKench Taric Thresh Velkoz Xerath Yuumi Zilean Zyra",
+    "Top": "Aatrox Ambessa Aurora Camille Chogath Darius DrMundo Fiora Gangplank Garen Gnar Gragas Gwen Heimerdinger Illaoi Irelia Jax Jayce Kayle Kennen Kled KSante Malphite Mordekaiser Nasus Olaf Ornn Pantheon Poppy Quinn Renekton Riven Rumble Sett Shen Singed Sion Smolder TahmKench Teemo Trundle Tryndamere Udyr Urgot Vayne Vladimir Volibear Warwick Wukong Yone Yorick Zaahen Zac",
+    "Jungle": "Amumu Belveth Brand Briar Diana Ekko Elise Evelynn Fiddlesticks Graves Hecarim Ivern JarvanIV Jax Karthus Kayn Khazix Kindred LeeSin Lillia MasterYi Nidalee Nocturne Nunu Olaf Pantheon Poppy Rammus RekSai Rengar Sejuani Shaco Shyvana Skarner Taliyah Trundle Udyr Vi Viego Volibear Warwick Wukong XinZhao Zaahen Zac",
+    "Mid": "Ahri Akali Akshan Anivia Annie AurelionSol Aurora Azir Cassiopeia Corki Diana Ekko Fizz Galio Gragas Heimerdinger Hwei Irelia Jayce Kassadin Katarina Kayle Kennen Leblanc Lissandra Locke Lux Malzahar Mel Naafiri Neeko Orianna Qiyana Ryze Smolder Swain Sylas Syndra Taliyah Talon Tristana TwistedFate Veigar Velkoz Vex Viktor Vladimir Xerath Yasuo Yone Zed Ziggs Zoe",
+    "Bot": "Aphelios Ashe Caitlyn Corki Draven Ezreal Jhin Jinx Kaisa Kalista KogMaw Lucian MissFortune Nilah Samira Senna Sivir Smolder Tristana Twitch Varus Vayne Xayah Yunara Zeri Ziggs",
+    "Support": "Alistar Ashe Bard Blitzcrank Braum Heimerdinger Janna Karma Leona Lulu Lux Maokai Milio Morgana Nami Nautilus Neeko Pantheon Poppy Pyke Rakan Rell Renata Senna Seraphine Sona Soraka Swain TahmKench Taric Thresh Velkoz Xerath Yuumi Zilean Zyra",
 }
 ROLE_POOLS = {role: set(ids.split()) for role, ids in ROLE_POOLS.items()}
 ENGAGE = set("Alistar Amumu Ashe Galio Gnar Gragas JarvanIV Leona Malphite Maokai Nautilus Neeko Nocturne Ornn Rakan Rell Rumble Sejuani Shen Skarner Vi Wukong Zac".split())
 FRONTLINE = set("Alistar Amumu Braum Chogath DrMundo Galio Gnar Gragas KSante Leona Malphite Maokai Nautilus Ornn Poppy Rammus Rell Sejuani Shen Sion Skarner TahmKench Zac".split())
-MAGIC = set("Ahri Akali Anivia Annie AurelionSol Aurora Azir Brand Cassiopeia Diana Ekko Elise Evelynn Fiddlesticks Fizz Galio Gragas Gwen Hwei Karma Karthus Kassadin Katarina Kennen Leblanc Lillia Lissandra Lux Malzahar Mel Milio Mordekaiser Morgana Neeko Nidalee Orianna Rumble Ryze Seraphine Shyvana Singed Swain Sylas Syndra Taliyah Teemo TwistedFate Veigar Velkoz Vex Viktor Vladimir Xerath Zac Ziggs Zoe Zyra".split())
-CARRY = set("Aatrox Akshan Aphelios Ashe Caitlyn Corki Draven Ezreal Fiora Graves Irelia Jayce Jhin Jinx Kalista Kindred Lucian MissFortune Nilah Samira Sivir Smolder Talon Tristana Twitch Varus Vayne Viego Xayah Yasuo Yone Zed Zeri".split())
+MAGIC = set("Ahri Akali Anivia Annie AurelionSol Aurora Azir Brand Cassiopeia Diana Ekko Elise Evelynn Fiddlesticks Fizz Galio Gragas Gwen Heimerdinger Hwei Karma Karthus Kassadin Katarina Kennen Leblanc Lillia Lissandra Lux Malzahar Mel Milio Mordekaiser Morgana Neeko Nidalee Orianna Rumble Ryze Seraphine Shyvana Singed Swain Sylas Syndra Taliyah Teemo TwistedFate Veigar Velkoz Vex Viktor Vladimir Xerath Zac Ziggs Zoe Zyra".split())
+CARRY = set("Aatrox Akshan Aphelios Ashe Caitlyn Corki Draven Ezreal Fiora Graves Irelia Jayce Jhin Jinx Kalista Kayle Kindred Lucian MissFortune Nilah Quinn Samira Sivir Smolder Talon Tristana Twitch Varus Vayne Viego Xayah Yasuo Yone Yunara Zed Zeri".split())
 COMPOSITION_TRAITS = {"Engage": ENGAGE, "Frontline": FRONTLINE, "Magic damage": MAGIC, "Sustained damage": CARRY}
 PAIRINGS = {frozenset(pair.split()): reason for pair, reason in {
     "Xayah Rakan": "Xayah and Rakan offer coordinated bot-lane all-in and disengage.",
@@ -72,7 +72,9 @@ class Catalog:
                 pass
 
     def install(self, rows, version):
-        tagged = ({**row, "composition": [label for label, pool in COMPOSITION_TRAITS.items() if row["id"] in pool]}
+        # Recompute roles too: a cached catalog keeps whatever ROLE_POOLS held when it was written.
+        tagged = ({**row, "roles": [r for r in ROLES if row["id"] in ROLE_POOLS[r]],
+                   "composition": [label for label, pool in COMPOSITION_TRAITS.items() if row["id"] in pool]}
                   for row in rows)
         self.rows = sorted(tagged, key=lambda row: row["name"].casefold())
         self.version = version

@@ -1,3 +1,5 @@
+from contextlib import closing
+import sqlite3
 import tempfile
 import unittest
 from pathlib import Path
@@ -73,3 +75,34 @@ class SeriesLibraryTests(unittest.TestCase):
     def test_player_win_records_count_losses_and_skip_unknown_results(self):
         appearances = [("Ornn", 1), ("Ornn", 0), ("Ornn", 1), ("Ornn", None), ("Gnar", None)]
         self.assertEqual(champion_win_records(appearances), {"Ornn": [2, 3]})
+
+    def test_delete_is_soft_and_owner_only(self):
+        key = self.library.create(self.owner, default_state())
+        with self.assertRaises(LibraryError) as error:
+            self.library.delete(self.other, key)
+        self.assertEqual(error.exception.status, 404)
+        self.library.delete(self.owner, key)
+        self.assertEqual(self.library.list(self.owner), [])
+        for attempt in (lambda: self.library.load(self.owner, key),
+                        lambda: self.library.save(self.owner, key, 0, default_state()),
+                        lambda: self.library.delete(self.owner, key)):
+            with self.assertRaises(LibraryError) as error:
+                attempt()
+            self.assertIn(error.exception.status, (404, 409))
+        with closing(sqlite3.connect(self.path)) as conn:
+            deleted, = conn.execute("SELECT deleted FROM series WHERE id = ?", (key,)).fetchone()
+        self.assertTrue(deleted)
+
+    def test_older_library_gains_deleted_column(self):
+        path = self.path.with_name("old.sqlite3")
+        with closing(sqlite3.connect(path)) as conn:
+            conn.executescript("""
+                CREATE TABLE users (username TEXT PRIMARY KEY COLLATE NOCASE, salt BLOB NOT NULL, password BLOB NOT NULL);
+                CREATE TABLE series (id TEXT PRIMARY KEY, username TEXT NOT NULL, created TEXT NOT NULL,
+                    updated TEXT NOT NULL, revision INTEGER NOT NULL DEFAULT 0, state TEXT NOT NULL);
+            """)
+        library = Library(path)
+        library.set_password("Coach", "practice-password")
+        key = library.create("Coach", default_state())
+        library.delete("Coach", key)
+        self.assertEqual(library.list("Coach"), [])

@@ -31,22 +31,43 @@ def contextual_scores(data, state, order, planners, pool):
 
     @lru_cache(None)
     def evidence(index):
+        """Per-game picks, actor-relative weights, and champion -> game positions for allies and rivals."""
         actor = int(order[index]["side"] != order[0]["side"])
         allies = [i for i in range(index) if order[i]["kind"] == "pick" and order[i]["side"] == order[index]["side"]]
         rivals = [i for i in range(index) if order[i]["kind"] == "pick" and order[i]["side"] != order[index]["side"]]
-        return [(ids[index], teams[actor], {ids[i] for i in allies}, {ids[i] for i in rivals},
-                 index == slot and slot >= 2 and list(ids[index-2:index]) == sequence[-2:],
-                 .5 + .5 * (n + 1) / len(games)) for n, (teams, ids) in enumerate(games)]
+        ally_games, rival_games = {}, {}
+        for n, (_, ids) in enumerate(games):
+            for c in {ids[i] for i in allies}:
+                ally_games.setdefault(c, []).append(n)
+            for c in {ids[i] for i in rivals}:
+                rival_games.setdefault(c, []).append(n)
+        pairs = [index == slot and slot >= 2 and list(ids[index-2:index]) == sequence[-2:] for _, ids in games]
+        weights = [.5 + .5 * (n + 1) / len(games) for n in range(len(games))]
+        return ([ids[index] for _, ids in games], [teams[actor] for teams, _ in games], ally_games, rival_games,
+                pairs, weights)
+
+    @lru_cache(None)
+    def terms(index, side):
+        # Each game's weight without lineup matches; scores() replaces only the matching games.
+        cids, teams, _, _, pairs, weights = evidence(index)
+        hits = [team == names[side] for team in teams]
+        return [weight * (.12 + 0 + 2 * pair + 1.5 * hit) for weight, pair, hit in zip(weights, pairs, hits)], hits
+
+    @lru_cache(None)
+    def lane_mass(target):
+        planner = planners[target]
+        rows = []
+        for cid in pool:
+            roles = planner.roles(cid)
+            rows.append((cid, tuple(roles.items()), sum(roles.values())))
+        return rows
 
     @lru_cache(None)
     def fit(target, lineup):
-        planner = planners[target]
-        chances = open_roles(planner, lineup)
+        chances = open_roles(planners[target], lineup)
         scores = {}
-        for cid in pool:
-            roles = planner.roles(cid)
-            mass = sum(roles.values())
-            chance = sum(chances[r] * v for r, v in roles.items()) / mass if mass else 0.
+        for cid, roles, mass in lane_mass(target):
+            chance = sum(chances[r] * v for r, v in roles) / mass if mass else 0.
             scores[cid] = .38 * (chance - 1)
         return scores
 
@@ -56,10 +77,20 @@ def contextual_scores(data, state, order, planners, pool):
         target = 1-side if ban else side
         result = fit(target, theirs if ban else ours).copy()
         # Discount incidental co-occurrence and shrink repeated evidence.
-        counts = Counter()
-        for cid, team, a, b, pair, weight in evidence(index):
-            matches = sum(c in a for c in ours) + sum(c in b for c in theirs)
-            counts[cid] += weight * (.12 + matches + 2 * pair + 1.5 * (team == names[side]))
+        cids, _, ally_games, rival_games, pairs, weights = evidence(index)
+        weighted, hits = terms(index, side)
+        matches = {}
+        for lineup, positions in ((ours, ally_games), (theirs, rival_games)):
+            for c in lineup:
+                for n in positions.get(c, ()):
+                    matches[n] = matches.get(n, 0) + 1
+        if matches:
+            weighted = weighted.copy()
+            for n, k in matches.items():
+                weighted[n] = weights[n] * (.12 + k + 2 * pairs[n] + 1.5 * hits[n])
+        counts = {}
+        for cid, value in zip(cids, weighted):
+            counts[cid] = counts.get(cid, 0) + value
         for cid, n in counts.items():
             if cid in result:
                 result[cid] += .21 * log1p(n)

@@ -1,7 +1,6 @@
 import {$, ui, champName, escapeHtml as esc, portrait, roleIcon, signedPoints, titleCase} from "./shared.mjs";
 
-const tabs = ["Branches", "Compare"];
-let tab = 0, left = 0, right = 1, branch = 0;
+let tab = 0, left = 0, right = 1;
 const roleOrder = ["Top", "Jungle", "Mid", "Bot", "Support"];
 const name = id => esc(champName(id));
 const face = id => `<span class="rec-portrait">${portrait(id)}</span>`;
@@ -13,12 +12,6 @@ const assuming = moves => moves.length ? note("Assumes " + moves.map(label).join
 const button = (key, value, text, active) => `<button type="button" data-${key}="${value}"
   ${active == null ? "" : 'aria-pressed="' + active + '"'}>${esc(text)}</button>`;
 
-function navigation(active) {
-  return tabs.map((text, i) => button("tool", i,
-    i === 1 && ui.result.analysis.nextUs?.kind === "ban" ? "Compare bans" : text,
-    active == null ? null : i === active)).join("");
-}
-
 export function renderCoaching() {
   const analysis = ui.result.analysis;
   const ready = Boolean(analysis && !ui.busy);
@@ -28,7 +21,7 @@ export function renderCoaching() {
   compare.setAttribute("aria-label", compareLabel);
   compare.querySelector(".dock-label").textContent = compareLabel;
   if (ready) {
-    left = branch = 0;
+    left = 0;
     right = 1;
     if ($("#coachDialog").open) refresh();
   } else if ($("#coachDialog").open) $("#coachDialog").close();
@@ -41,7 +34,7 @@ function flyoutState(state) {
 
 export function teamComposition(key, picks, state) {
   const index = key === "team" ? 0 : 1;
-  const plan = ui.result.analysis?.livePlans[index];
+  const plan = ui.result.analysis?.livePlans?.[index];
   const label = picks.length < 5 ? "Provisional composition" : "Locked composition";
   const summary = plan?.title || (picks.length < 2 ? "Forming · " + picks.length + "/5 picks" : "Assessing locked picks…");
   const traits = new Set(picks.flatMap(id => ui.catalog.get(id)?.composition || []));
@@ -52,7 +45,7 @@ export function teamComposition(key, picks, state) {
   }).join("");
   const openRoles = index === 0 ? ui.result.analysis?.openRoles : null;
   return `<details class="team-flyout team-composition"${flyoutState(state)}>
-    <summary title="${label}"><span class="composition-icon" aria-hidden="true"></span>${esc(summary)}</summary>
+    <summary aria-label="${label} · ${esc(summary)}"><span class="composition-icon" aria-hidden="true"></span>${esc(summary)}</summary>
     <section class="card team-flyout-panel composition-flyout" aria-label="${label}">
       <h3>${label}</h3>
       ${note(plan?.title ? plan.title + " · " + plan.execution + " execution difficulty" : summary)}
@@ -92,7 +85,7 @@ export function teamPlayerPool(key, team, state) {
     </div>`;
   }).join("");
   return `<details class="team-flyout team-pool"${flyoutState(state)}>
-    <summary class="team-pool-button" aria-label="${esc(title)}" title="${esc(title)}"><span class="team-pool-icon" aria-hidden="true"></span></summary>
+    <summary class="team-pool-button" aria-label="${esc(title)}"><span class="team-pool-icon" aria-hidden="true"></span></summary>
     <section class="card team-flyout-panel player-pool-flyout" aria-label="${esc(title)}">
       <h3>${esc(title)}</h3>
       ${players.length ? note("Wins/games with known results · Single number shows appearances") + rows : note(message)}
@@ -105,28 +98,59 @@ function read(title, plan) {
     ${note(plan.strength)}${risk(plan.risk)}` : note("Waiting for a second pick.")}</article>`;
 }
 
+// A branch tree: the main line runs across the top and every alternative forks off below it at the
+// first move where it differs, with connector lines back to the main line.
 function branches(rows) {
   const row = rows[left];
+  if (!row.branches?.length) return note("No projected line for this option.");
   const main = row.branches[0].moves;
-  const path = row.branches[branch];
-  return `<h3>Our next ${row.kind}</h3><nav>${rows.map((r,i) =>
-    button("root", i, champName(r.id), i === left)).join("")}</nav>
-    ${assuming(row.projectedBefore)}
+  const width = Math.max(...row.branches.map(line => line.moves.length));
+  const lines = row.branches.map((line, i) => {
+    const first = i ? line.moves.findIndex((move, j) => main[j]?.id !== move.id) : 0;
+    return {...line, from: first < 0 ? line.moves.length : first, index: i};
+  });
+  // Vertical connector halves per cell: top and bottom of the left edge.
+  const top = lines.map(() => Array(width).fill(false));
+  const bottom = lines.map(() => Array(width).fill(false));
+  for (const line of lines.slice(1)) {
+    if (line.from >= line.moves.length || line.from === 0) continue;
+    bottom[0][line.from] = true;
+    for (let r = 1; r < line.index; r++) top[r][line.from] = bottom[r][line.from] = true;
+    top[line.index][line.from] = true;
+  }
+  const labelOf = line => line.package ? "Package" : line.index === 0 ? "Main line"
+    : line.from >= line.moves.length ? "Same line" : "Fork at " + (line.from + 1);
+  const header = '<div class="bt-label"></div>' + Array.from({length: width}, (_, c) => {
+    const move = (lines.find(line => line.moves[c]) || lines[0]).moves[c];
+    return '<div class="bt-head"><span>' + (c + 1) + '</span>' + (move ? esc(titleCase(move.side)) + " " + esc(move.kind) : "") + "</div>";
+  }).join("");
+  const body = lines.map(line => {
+    const cells = Array.from({length: width}, (_, c) => {
+      const move = line.moves[c];
+      const shown = move && c >= line.from;
+      const v = top[line.index][c] && bottom[line.index][c] ? "full" : top[line.index][c] ? "top" : bottom[line.index][c] ? "bottom" : "";
+      // A fork starts at the vertical line on this cell's edge; later moves link back to the previous chip.
+      const fork = shown && line.index > 0 && c === line.from && Boolean(v);
+      const linked = shown && c > line.from;
+      const chip = shown ? '<span class="bt-chip ' + (move.side === "blue" ? "blue" : "red")
+        + (line.index && c >= line.from ? " changed" : "") + '" title="' + esc(label(move)) + '">' + face(move.id)
+        + '<span class="bt-name">' + name(move.id) + '</span></span>' : "";
+      return '<div class="bt-cell">' + (v ? '<i class="bt-v ' + v + '"></i>' : "")
+        + (fork ? '<i class="bt-h fork"></i>' : linked ? '<i class="bt-h"></i>' : "") + chip + "</div>";
+    }).join("");
+    return '<div class="bt-label' + (line.worst ? " worst" : line.package ? " package" : line.index ? "" : " main") + '">'
+      + esc(labelOf(line)) + (line.worst ? '<small>Worst reply</small>' : "") + "</div>" + cells;
+  }).join("");
+  const plans = lines.map(line => '<tr><th scope="row">' + esc(labelOf(line)) + (line.worst ? " · worst reply" : "") + "</th><td>"
+    + esc(line.ours?.plan || "—") + "</td><td>" + esc(line.theirs?.plan || "—") + "</td></tr>").join("");
+  return `${assuming(row.projectedBefore)}
     ${row.explorationPackage ? note("Package preview · " + champName(row.id) +
       (row.explorationPackage.adjacent ? " then " : " → opposing picks → ") +
       champName(row.explorationPackage.partner) + ". This preview does not change recommendation scores.") : ""}
-    ${main.length > 1 ? note("Choose a continuation from the draft search. Each alternative starts at the first changed move.") :
-      note("No further moves projected in this rotation.")}
-    <nav>${row.branches.map(({moves, worst, package: preview}, i) => {
-      const first = moves.findIndex((m,j) => main[j].id !== m.id);
-      const title = preview ? "Package" : i ? "#" + (first + 1) + " " + label(moves[first]) : "Main line";
-      return button("line", i, worst ? title + " · Worst reply" : title, branch === i);
-    }).join("")}</nav>
-    <ol class="coach-line">${path.moves.map((m,i) =>
-      `<li class="${m.side === "blue" ? "blue" : "red"} ${main[i].id === m.id ? "" : "changed"}">
-        ${face(m.id)}<div><small>${i+1} · ${esc(m.side)} ${esc(m.kind)}</small><br><b>${name(m.id)}</b></div></li>`).join("")}</ol>
-    <div class="coach-pair">${read("Our projected plan",path.ours)}${read("Their projected plan",path.theirs)}</div>
-    ${button("tool",1,"Compare with another option")}`;
+    ${main.length > 1 ? "" : note("No further moves projected in this rotation.")}
+    <div class="branch-tree-wrap"><div class="branch-tree" data-columns="${width}">${header}${body}</div></div>
+    <table class="branch-plans"><thead><tr><th scope="col">Line</th><th scope="col">Our projected plan</th><th scope="col">Their projected plan</th></tr></thead>
+    <tbody>${plans}</tbody></table>`;
 }
 
 function select(rows, index, key) {
@@ -176,27 +200,34 @@ function comparison(rows) {
 
 function refresh() {
   const rows = ui.result.analysis.recommendations;
-  $("#coachNav").innerHTML = navigation(tab);
-  $("#coachBody").innerHTML = !rows.length ? note("No more ranked actions for our team.") : tab === 1 ? comparison(rows) : branches(rows);
+  const compare = tab === 1;
+  $("#coachTitle").textContent = compare ? (ui.result.analysis.nextUs?.kind === "ban" ? "Compare bans" : "Compare options") : "Branches";
+  $("#coachSubtitle").textContent = compare ? "Two options side by side, with the first opposing reply and projected plans."
+    : "Projected continuations after each of our options. Forks show where a line leaves the main line.";
+  const nav = $("#coachNav");
+  nav.innerHTML = compare || rows.length < 2 ? "" : rows.map((row, i) => `<button type="button" data-root="${i}" aria-pressed="${i === left}">`
+    + face(row.id) + name(row.id) + "</button>").join("");
+  nav.hidden = !nav.innerHTML;
+  $("#coachBody").innerHTML = !rows.length ? note("No more ranked actions for our team.") : compare ? comparison(rows) : branches(rows);
+  // The tree is a grid with one column per projected move.
+  const tree = $("#coachBody .branch-tree");
+  if (tree) tree.style.setProperty("--columns", tree.dataset.columns);
 }
 
 export function bindCoaching() {
   const dialog = $("#coachDialog");
   function click(event) {
-    const target = event.target.closest("[data-tool], [data-root], [data-line]");
-    if (!target || target.disabled || !ui.result.analysis) return;
-    const {tool, root, line} = target.dataset;
+    const target = event.target.closest("[data-tool], [data-root]");
+    if (!target || target.disabled || !ui.result?.analysis) return;
+    const {tool, root} = target.dataset;
     if (tool != null) tab = Number(tool);
-    if (line != null) branch = Number(line);
     if (root != null) {
       if (right === Number(root)) right = left;
       left = Number(root);
-      branch = 0;
     }
     refresh();
     if (!dialog.open) dialog.showModal();
-    dialog.querySelector("button[aria-pressed=true]" + (tool != null ? "[data-tool]" :
-      root != null ? "[data-root]" : "[data-line]"))?.focus();
+    if (root != null) dialog.querySelector("[data-root][aria-pressed=true]")?.focus();
   }
   $("#draftTools").addEventListener("click",click);
   dialog.addEventListener("click",click);
@@ -206,12 +237,13 @@ export function bindCoaching() {
     const next = Number(event.target.value);
     if (key === "left") [left,right] = [next, next === right ? left : right];
     if (key === "right") [left,right] = [next === left ? right : left, next];
-    branch = 0;
     refresh();
     $('[data-choice="' + key + '"]').focus();
   });
   for (const selector of ["#ourTeam", "#opponentTeam"]) bindTeamFlyouts($(selector));
 }
+
+const flyoutMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
 function setFlyout(flyout, open, pinned = false) {
   if (open) {
@@ -219,24 +251,47 @@ function setFlyout(flyout, open, pinned = false) {
       if (other !== flyout) setFlyout(other, false);
     }
   }
+  const opening = open && !flyout.open;
   flyout.open = open;
   flyout.toggleAttribute("data-pinned", open && pinned);
-  if (open && flyout.classList.contains("team-pool")) positionPlayerPool(flyout);
+  if (!open) return;
+  positionFlyout(flyout);
+  if (!opening || flyoutMotion.matches) return;
+  const panel = flyout.querySelector(".team-flyout-panel");
+  const from = {left: "translateX(-16px)", right: "translateX(16px)"}[panel.dataset.from] || "translateY(8px)";
+  panel.animate([{opacity: 0, transform: from + " scale(.98)", filter: "blur(4px)"},
+    {opacity: 1, transform: "none", filter: "blur(0)"}], {duration: 300, easing: "cubic-bezier(.22,1,.36,1)"});
 }
 
-function positionPlayerPool(flyout) {
+// Team popups open toward the middle of the board. Beside the Draft edge box, ours lines up with
+// its left edge and the opponent's with its right edge, both at its top. Stacked layouts open
+// below (or above) the trigger instead.
+function positionFlyout(flyout) {
   const team = flyout.closest(".team");
-  const panel = flyout.querySelector(".player-pool-flyout");
-  const trigger = flyout.querySelector("summary").getBoundingClientRect();
+  const panel = flyout.querySelector(".team-flyout-panel");
   const teamRect = team.getBoundingClientRect();
-  const left = (document.documentElement.clientWidth - panel.offsetWidth) / 2;
-  team.style.setProperty("--pool-left", (left - teamRect.left - team.clientLeft) + "px");
-  const below = window.innerHeight - trigger.bottom - 8;
-  const above = trigger.top - $("#appHeader").getBoundingClientRect().bottom - 8;
-  const aboveTrigger = below < 135 && above > below;
-  team.style.setProperty("--pool-max-height", Math.max(64, aboveTrigger ? above : below) + "px");
-  const anchor = aboveTrigger ? trigger.top - panel.offsetHeight : trigger.bottom;
-  team.style.setProperty("--pool-top", (anchor - teamRect.top - team.clientTop) + "px");
+  const edge = $("#draftScore").getBoundingClientRect();
+  const ours = team.id === "ourTeam";
+  const viewport = document.documentElement.clientWidth;
+  const header = $("#appHeader").getBoundingClientRect().bottom;
+  const beside = edge.width > 0 && (ours ? edge.left >= teamRect.right - 1 : edge.right <= teamRect.left + 1);
+  team.style.setProperty("--fly-max-width", (beside ? edge.width : viewport - 24) + "px");
+  const width = panel.offsetWidth;
+  let left, top;
+  if (beside) {
+    left = ours ? edge.left : edge.right - width;
+    top = Math.max(edge.top, header + 8);
+  } else {
+    const trigger = flyout.querySelector("summary").getBoundingClientRect();
+    left = (viewport - width) / 2;
+    top = window.innerHeight - trigger.bottom < 200
+      ? Math.max(header + 8, trigger.top - panel.offsetHeight - 6) : trigger.bottom + 6;
+  }
+  left = Math.min(Math.max(8, left), viewport - width - 8);
+  team.style.setProperty("--fly-left", left - teamRect.left - team.clientLeft + "px");
+  team.style.setProperty("--fly-top", top - teamRect.top - team.clientTop + "px");
+  team.style.setProperty("--fly-max-height", Math.max(140, window.innerHeight - top - 12) + "px");
+  panel.dataset.from = beside ? (ours ? "left" : "right") : "below";
 }
 
 let flyoutClose;
@@ -266,8 +321,8 @@ function bindTeamFlyouts(panel) {
   });
 }
 window.addEventListener("resize", () => {
-  const pool = document.querySelector(".team-pool[open]");
-  if (pool) positionPlayerPool(pool);
+  const open = document.querySelector(".team-flyout[open]");
+  if (open) positionFlyout(open);
 });
 document.addEventListener("pointerdown", event => {
   for (const flyout of document.querySelectorAll(".team-flyout[open]")) {

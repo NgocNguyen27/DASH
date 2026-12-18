@@ -25,8 +25,31 @@ function showLoading(host, message, error) {
   for (const element of folder.querySelectorAll("[id]")) element.removeAttribute("id");
   layer.append(title, folder);
   host.append(layer);
-  layer.animate([{opacity: 1, transform: "none"}, {opacity: 0, transform: "translateY(-8px)"}],
-    {duration: 180, easing: "ease-out", fill: "forwards"}).finished.then(() => layer.remove(), () => layer.remove());
+  layer.animate([{opacity: 1, transform: "none", filter: "blur(0)"}, {opacity: 0, transform: "translateY(-6px)", filter: "blur(2px)"}],
+    {duration: 240, easing: "cubic-bezier(.4,0,.2,1)", fill: "forwards"}).finished.then(() => layer.remove(), () => layer.remove());
+}
+
+const EASE = "cubic-bezier(.22,1,.36,1)";
+// Last markup per panel, so a render with nothing new keeps the panel (and its selected candidate) as is.
+const rendered = new WeakMap();
+
+// Fade the skeleton out over the arriving content instead of cutting it away.
+function fadeOutLoading(host, loading) {
+  const layer = document.createElement("div");
+  layer.className = "recommendation-exit";
+  layer.inert = true;
+  layer.setAttribute("aria-hidden", "true");
+  layer.style.height = host.offsetHeight + "px";
+  loading.removeAttribute("role");
+  layer.append(loading);
+  host.append(layer);
+  layer.animate([{opacity: 1}, {opacity: 0}], {duration: 260, easing: "ease-out", fill: "forwards"})
+    .finished.then(() => layer.remove(), () => layer.remove());
+}
+
+function easeIn(element, delay, from = "translateY(6px)") {
+  return element.animate([{opacity: 0, transform: from}, {opacity: 1, transform: "none"}],
+    {duration: 320, delay, easing: EASE, fill: "backwards"});
 }
 
 export function renderRecommendationLoading(error) {
@@ -34,8 +57,13 @@ export function renderRecommendationLoading(error) {
   showLoading($("#opponentRecommendations"), "Scouting the opponent…", error);
 }
 
+// Reasons that move the ranking come first, context-only notes after them, and the possible line last.
+function reasonWeight(row) {
+  return row.label === "Possible line" ? 2 : row.context ? 1 : 0;
+}
+
 function renderCardReasons(rows) {
-  return rows.map(row => '<span class="rec-reason"><strong>' + escapeHtml(row.label) + '</strong> '
+  return [...rows].sort((a, b) => reasonWeight(a) - reasonWeight(b)).map(row => '<span class="rec-reason"><strong>' + escapeHtml(row.label) + '</strong> '
     + escapeHtml(row.text) + (row.context ? ' <span class="rec-context">(context)</span>' : '') + '</span>').join("");
 }
 
@@ -43,8 +71,10 @@ function renderOptions(target, action, rows, opponent = false) {
   const host = $(target);
   const loading = host.querySelector(":scope > .recommendation-loading");
   const outgoing = host.querySelector(":scope > .recommendation-exit");
+  const wasReady = host.dataset.analysisState === "ready";
   host.dataset.analysisState = "ready";
   if (ui.result.choiceTurn) {
+    rendered.delete(host);
     host.innerHTML = '<p class="sample">Waiting for Right of Choice.</p>';
     return;
   }
@@ -83,32 +113,55 @@ function renderOptions(target, action, rows, opponent = false) {
       + '" data-rec-tab="' + index + '" aria-controls="' + host.id + '-panel-' + index
       + '"' + actionAttrs + '><span class="rec-portrait">' + portrait(row.id) + '</span><span>' + label + '</span></button>';
   }).join("");
-  host.innerHTML = '<div class="rec-title">' + title + '</div>'
+  const markup = '<div class="rec-title">' + title + '</div>'
     + (tabs ? '<div class="rec-folder"><div class="rec-tabs" role="tablist" aria-label="' + (opponent ? "Opponent candidates" : "Draft candidates") + '">'
       + tabs + '</div>' + cards.join("") + '</div>' : fallback);
+  if (wasReady && !loading && rendered.get(host) === markup) return;
+  rendered.set(host, markup);
+  host.innerHTML = markup;
   const folder = host.querySelector(":scope > .rec-folder");
   if (folder) selectRecommendation(host, 0);
   if (outgoing) host.append(outgoing);
-  if (loading && folder && !reducedMotion.matches) {
-    const delay = outgoing ? 60 : 0;
-    folder.animate([{opacity: 0, transform: "translateY(4px)"}, {opacity: 1, transform: "none"}],
-      {duration: 160, delay, easing: "ease-out", fill: "backwards"});
-    for (const [index, tab] of [...folder.querySelectorAll("[data-rec-tab]")].entries()) {
-      tab.animate([{opacity: 0, transform: "translateY(5px)", visibility: "hidden"},
-        {opacity: 1, transform: "none", visibility: "visible"}],
-        {duration: 190, delay: delay + 60 * index, easing: "ease-out", fill: "backwards"});
-    }
+  if (!loading || reducedMotion.matches) return;
+  fadeOutLoading(host, loading);
+  const delay = outgoing ? 70 : 30;
+  easeIn(host.querySelector(":scope > .rec-title"), delay, "translateY(4px)");
+  if (!folder) return;
+  easeIn(folder, delay, "translateY(8px)");
+  for (const [index, tab] of [...folder.querySelectorAll("[data-rec-tab]")].entries()) {
+    tab.animate([{opacity: 0, transform: "translateY(6px) scale(.96)"}, {opacity: 1, transform: "none"}],
+      {duration: 340, delay: delay + 60 + 55 * index, easing: EASE, fill: "backwards"});
   }
+  revealPanel(folder.querySelector(".recommendation-detail:not([hidden])"), delay + 120);
+}
+
+// Ease a candidate's details in, reasons one after another. The card frame itself never moves,
+// so its border stays joined to the selected tab, even for the first and last tabs.
+function revealPanel(panel, delay = 0, from = "translateY(6px)") {
+  if (!panel || reducedMotion.matches) return;
+  const heading = panel.querySelector(":scope > .rec-detail-heading");
+  const reasons = [...panel.querySelectorAll(".rec-reason")];
+  const actions = panel.querySelector(":scope > .rec-detail-actions");
+  if (heading) easeIn(heading, delay, from);
+  for (const [index, reason] of reasons.entries()) easeIn(reason, delay + 50 + 45 * index, from);
+  if (actions) easeIn(actions, delay + 80 + 45 * reasons.length, from);
 }
 
 function selectRecommendation(host, index, focus = false) {
   const tabs = [...host.querySelectorAll(":scope > .rec-folder .rec-tabs > button")];
+  const previous = tabs.findIndex(tab => tab.getAttribute("aria-selected") === "true");
   for (const [i, tab] of tabs.entries()) {
     const selected = i === index;
     tab.setAttribute("aria-selected", String(selected));
     tab.tabIndex = selected ? 0 : -1;
     const panel = document.getElementById(tab.getAttribute("aria-controls"));
     panel.hidden = !selected;
+  }
+  // Switching candidates slides the new details in from the side it sits on.
+  if (previous >= 0 && previous !== index) {
+    const panel = document.getElementById(tabs[index].getAttribute("aria-controls"));
+    panel.getAnimations({subtree: true}).forEach(animation => animation.cancel());
+    revealPanel(panel, 0, index > previous ? "translateX(10px)" : "translateX(-10px)");
   }
   if (focus) tabs[index].focus();
 }

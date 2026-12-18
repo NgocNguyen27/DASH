@@ -1,4 +1,5 @@
 import {$, champName, escapeHtml, ui} from "./shared.mjs";
+import {closePopover, highlight, openPopover, popoverOpen, renderRift, resetRift, riftMarkup} from "./rift.mjs";
 
 const TABS = [
   ["ours", "Our comp plan"],
@@ -43,13 +44,38 @@ function group(title, rows, empty, color) {
     + (notes || '<p class="sample">' + empty + "</p>") + "</section>";
 }
 
-function card(row) {
+// Cards that have a place on the map, in panel order. renderPlan fills it per tab.
+let spots = [];
+
+function cardBody(row) {
   const evidence = (row.evidence || []).map(line => "<li>" + escapeHtml(line) + "</li>").join("");
-  return '<article class="plan-card" data-tone="' + escapeHtml(row.tone || "info") + '">'
-    + "<h4>" + escapeHtml(row.title) + "</h4>"
-    + (row.scope ? '<p class="plan-scope">' + escapeHtml(row.scope) + "</p>" : "")
+  return (row.scope ? '<p class="plan-scope">' + escapeHtml(row.scope) + "</p>" : "")
     + '<p class="plan-action">' + escapeHtml(row.action) + "</p>"
-    + (evidence ? '<ul class="plan-evidence">' + evidence + "</ul>" : "") + "</article>";
+    + (evidence ? '<ul class="plan-evidence">' + evidence + "</ul>" : "");
+}
+
+// A map marker for a card, numbered in panel order. Cards without a map place get none.
+function spotFor(row, html, extra = {}) {
+  if (!row.map) return null;
+  const id = "spot-" + spots.length;
+  const kicker = (TABS.find(([key]) => key === plan.tab) || [, "Game plan"])[1];
+  spots.push({id, title: row.title, tone: row.tone || "info", html, map: row.map, kicker, ...extra});
+  return {id, badge: extra.badge || String(spots.length)};
+}
+
+function spotAttributes(spot) {
+  return spot ? ' data-spot="' + spot.id + '" tabindex="0" role="button" aria-label="Show on map"' : "";
+}
+
+function spotBadge(spot) {
+  return spot ? '<span class="plan-spot" aria-hidden="true">' + escapeHtml(spot.badge) + "</span>" : "";
+}
+
+function card(row) {
+  const body = cardBody(row);
+  const spot = spotFor(row, body);
+  return '<article class="plan-card" data-tone="' + escapeHtml(row.tone || "info") + '"' + spotAttributes(spot) + ">"
+    + "<h4>" + spotBadge(spot) + escapeHtml(row.title) + "</h4>" + body + "</article>";
 }
 
 function section(title, rows, empty) {
@@ -58,21 +84,39 @@ function section(title, rows, empty) {
       : '<p class="sample">' + escapeHtml(empty) + "</p>") + "</section>";
 }
 
-function laneCard(lane) {
+function laneInner(lane) {
   const position = 50 - Math.max(-3, Math.min(3, lane.edge || 0)) / 3 * 50;
   const notes = (lane.notes || []).map(line => "<li>" + escapeHtml(line) + "</li>").join("");
   const record = lane.wins != null ? " · " + lane.wins + "–" + (lane.games - lane.wins) + " record" : "";
-  return '<article class="lane-card" data-verdict="' + escapeHtml(lane.verdict) + '">'
-    + '<header><h4>' + escapeHtml(lane.label) + '</h4><span class="lane-verdict">'
-    + escapeHtml(VERDICTS[lane.verdict] || lane.verdict) + "</span></header>"
-    + '<div class="lane-versus"><strong>' + escapeHtml(lane.ours) + "</strong><span>vs</span><strong>"
+  return '<div class="lane-versus"><strong>' + escapeHtml(lane.ours) + "</strong><span>vs</span><strong>"
     + escapeHtml(lane.theirs) + "</strong></div>"
     + '<div class="lane-meter" role="img" aria-label="' + escapeHtml(VERDICTS[lane.verdict] || "") + ' for us"'
     + ' data-position="' + position + '"><span class="lane-meter-fill"></span><span class="lane-meter-mark"></span></div>'
     + '<p class="plan-scope">' + escapeHtml(lane.scope + record) + "</p>"
     + (lane.action ? '<p class="plan-action">' + escapeHtml(lane.action) + "</p>" : "")
-    + (notes ? '<ul class="plan-evidence">' + notes + "</ul>" : "")
-    + exampleDetails(lane.example, true) + "</article>";
+    + (notes ? '<ul class="plan-evidence">' + notes + "</ul>" : "");
+}
+
+function laneSpotCard(lane) {
+  const inner = laneInner(lane);
+  const tone = {advantage: "gain", even: "risk", disadvantage: "enemy"}[lane.verdict] || "quiet";
+  const spot = spotFor({title: lane.label, tone, map: {kind: "lane", lane: lane.lane}},
+    '<p class="glass-verdict" data-verdict="' + escapeHtml(lane.verdict) + '">'
+      + escapeHtml(VERDICTS[lane.verdict] || lane.verdict) + " for us</p>" + inner,
+    {badge: lane.lane[0], kicker: "Lane matchup"});
+  return '<article class="lane-card" data-verdict="' + escapeHtml(lane.verdict) + '"' + spotAttributes(spot) + ">"
+    + '<header><h4>' + spotBadge(spot) + escapeHtml(lane.label) + '</h4><span class="lane-verdict">'
+    + escapeHtml(VERDICTS[lane.verdict] || lane.verdict) + "</span></header>"
+    + inner + exampleDetails(lane.example, true) + "</article>";
+}
+
+export function placeMeters(root) {
+  for (const meter of root.querySelectorAll(".lane-meter")) {
+    const position = Number(meter.dataset.position);
+    Object.assign(meter.querySelector(".lane-meter-fill").style,
+      {left: Math.min(position, 50) + "%", width: Math.abs(50 - position) + "%"});
+    meter.querySelector(".lane-meter-mark").style.left = position + "%";
+  }
 }
 
 function missingPatterns(macro) {
@@ -102,6 +146,8 @@ function earlyJungleNotes() {
       action: "Consider pathing away early if the lane matchup and enemy dive threat allow it.",
       scope: "Historical GRID lane samples",
       evidence: [lane.lowSupport],
+      map: lane.role === "Jungle" ? {kind: "jungle", side: "ours"}
+        : {kind: "lane", lane: lane.role === "Support" ? "Bot" : lane.role, side: "ours"},
     }));
 }
 
@@ -127,7 +173,7 @@ function tabContent(macro, tab) {
       ? '<p class="sample plan-note">Each lane compares GRID games with the same matchup. The top lane prefers '
         + "games with the same junglers too. With too few direct games, it falls back to each champion's usual lane "
         + 'result. The meter leans toward the side that tends to lead at 15:00.</p><div class="lane-cards">'
-        + patterns.lanes.map(laneCard).join("") + "</div>"
+        + patterns.lanes.map(laneSpotCard).join("") + "</div>"
       : '<p class="sample">' + escapeHtml(missing) + "</p>";
   }
   if (tab === "vision") {
@@ -170,12 +216,25 @@ function renderPlan(macro) {
     + '" data-plan-tab="' + id + '" aria-selected="' + (plan.tab === id) + '" tabindex="' + (plan.tab === id ? 0 : -1)
     + '">' + escapeHtml(label) + '<span class="plan-count">' + tabCount(macro, id) + "</span></button>").join("");
   $("#gamePlanBody").setAttribute("aria-labelledby", "plan-tab-" + plan.tab);
+  spots = [];
   $("#gamePlanBody").innerHTML = tabContent(macro, plan.tab);
-  for (const meter of $("#gamePlanBody").querySelectorAll(".lane-meter")) {
-    const position = Number(meter.dataset.position);
-    Object.assign(meter.querySelector(".lane-meter-fill").style,
-      {left: Math.min(position, 50) + "%", width: Math.abs(50 - position) + "%"});
-    meter.querySelector(".lane-meter-mark").style.left = position + "%";
+  placeMeters($("#gamePlanBody"));
+  const {state, finished} = ui.result;
+  const game = finished ? state.games.at(-1) : null;
+  const lanes = plan.tab === "lanes" ? Object.fromEntries((macro.patterns?.lanes || []).map(lane => [lane.lane, lane.verdict])) : null;
+  renderRift($("#riftStage"), {
+    entries: spots, tab: plan.tab, laneVerdicts: lanes,
+    focus: {ours: "ours", counter: "theirs", lanes: "both", vision: "both"}[plan.tab] || "none",
+    ourSide: game ? game.side : state.config.side,
+    actions: game ? game.actions : state.actions,
+  });
+}
+
+function showSpot(id, focus = false) {
+  openPopover(id, {focusPanel: focus});
+  placeMeters($("#riftStage"));
+  for (const card of $("#gamePlanBody").querySelectorAll("[data-spot]")) {
+    card.classList.toggle("is-current", card.dataset.spot === id);
   }
 }
 
@@ -229,9 +288,59 @@ export function renderMacro(error = "") {
   }
 }
 
+function bindRift(dialog) {
+  const stage = $("#riftStage");
+  const body = $("#gamePlanBody");
+  stage.innerHTML = riftMarkup();
+  stage.addEventListener("click", event => {
+    const spot = event.target.closest(".rift-spot");
+    if (spot) return showSpot(spot.dataset.spot);
+    if (event.target.closest(".glass-close") || !event.target.closest(".rift-popover")) {
+      closePopover();
+      for (const card of body.querySelectorAll(".is-current")) card.classList.remove("is-current");
+    }
+  });
+  stage.addEventListener("pointerover", event => {
+    const spot = event.target.closest(".rift-spot");
+    if (spot && !popoverOpen()) highlight(spot.dataset.spot);
+  });
+  stage.addEventListener("pointerout", event => {
+    if (event.target.closest(".rift-spot") && !popoverOpen()) highlight(null);
+  });
+  // Panel cards and map markers mirror each other.
+  body.addEventListener("pointerover", event => {
+    const card = event.target.closest("[data-spot]");
+    if (card && !popoverOpen()) highlight(card.dataset.spot);
+  });
+  body.addEventListener("pointerleave", () => { if (!popoverOpen()) highlight(null); });
+  body.addEventListener("click", event => {
+    const card = event.target.closest("[data-spot]");
+    if (card && !event.target.closest("summary, a, button")) showSpot(card.dataset.spot);
+  });
+  body.addEventListener("keydown", event => {
+    const card = event.target.closest("[data-spot]");
+    if (card && event.target === card && (event.key === "Enter" || event.key === " ")) {
+      event.preventDefault();
+      showSpot(card.dataset.spot, true);
+    }
+  });
+  // Escape closes the glass card first, then the dialog.
+  dialog.addEventListener("cancel", event => {
+    if (closePopover()) event.preventDefault();
+  });
+  dialog.addEventListener("close", () => resetRift());
+  // A resize moves every marker, so a placed glass card would point at the wrong spot.
+  window.addEventListener("resize", () => {
+    if (dialog.open && closePopover()) {
+      for (const card of body.querySelectorAll(".is-current")) card.classList.remove("is-current");
+    }
+  });
+}
+
 export function bindGamePlan() {
   const dialog = $("#gamePlanDialog");
   const panel = $("#gamePlan");
+  bindRift(dialog);
   panel.addEventListener("click", () => {
     if (!plan.macro || dialog.open) return;
     renderPlan(plan.macro);

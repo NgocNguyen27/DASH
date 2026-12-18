@@ -2,6 +2,8 @@
 
 from concurrent.futures.process import BrokenProcessPool
 from dataclasses import dataclass, field
+from heapq import nsmallest
+from itertools import islice
 
 from draft_room.analysis.coaching import live_plans, opponent_view, predictions, previews
 from draft_room.analysis.draft_score import balance, draft_factors, factor_drivers, pick_rate, role_assignments, role_coverage
@@ -32,6 +34,11 @@ SHOWN_DENIALS = 2
 # Weight the greedy line most heavily and vary a few absolute draft slots to
 # represent uncertainty when two candidates are close.
 PROJECTION_LINES = ((None, .6), (1, .2), (3, .2))
+PARTNERS = {}
+for _pair in PAIRINGS:
+    _a, _b = tuple(_pair)
+    PARTNERS.setdefault(_a, set()).add(_b)
+    PARTNERS.setdefault(_b, set()).add(_a)
 
 
 def coverage(picks, catalog):
@@ -196,6 +203,63 @@ def legal_choices(state, catalog):
     return [row for row in catalog.rows if row["id"] not in unavailable]
 
 
+def projection_order(kind, rows, ours, theirs, home, enemy, comfort, catalog, limit=None):
+    """Return the ids ranked() orders first without scouting, policy or strategy inputs.
+
+    Draft projections only need this ordering, so this skips building reasons and evidence.
+    It must stay in step with the score terms and inclusion rule of ranked().
+    """
+    keyed = []
+    if kind == "ban":
+        enemy_roles = coverage(theirs, catalog)
+        rivals = set(theirs)
+        needs_engage = not rivals & ENGAGE
+        for row in rows:
+            cid, roles = row["id"], row["roles"]
+            score = 70 * pick_rate(cid, enemy) - 45 * pick_rate(cid, home) - (24 if cid in comfort else 0)
+            pairing = not rivals.isdisjoint(PARTNERS.get(cid, ()))
+            if pairing:
+                score += 27
+            engage = cid in ENGAGE and needs_engage
+            if engage:
+                score += 7
+            if len(roles) == 1 and roles[0] in enemy_roles and not pairing:
+                score -= 10
+            if enemy["picks"][cid] or pairing or engage:
+                keyed.append((-score, catalog.name(cid), cid))
+    else:
+        ally_roles = role_assignments(ours, catalog)
+        filled = role_coverage(ally_roles)
+        adds = set().union(*(set(ROLES) - assignment for assignment in ally_roles
+                             if len(assignment) == len(filled)))
+        allies = set(ours)
+        gaps = [(group, bonus) for group, bonus in ((ENGAGE, 11), (FRONTLINE, 6), (MAGIC, 6), (CARRY, 6))
+                if not allies & group]
+        for row in rows:
+            cid, roles = row["id"], row["roles"]
+            score = 50 * pick_rate(cid, home) + 17 * pick_rate(cid, enemy)
+            comfortable = cid in comfort
+            if comfortable:
+                score += 24
+            fits = not adds.isdisjoint(roles)
+            if fits:
+                score += 19
+            elif roles:
+                score -= 25
+            gap = False
+            for group, bonus in gaps:
+                if cid in group:
+                    score += bonus
+                    gap = True
+            pairing = not allies.isdisjoint(PARTNERS.get(cid, ()))
+            if pairing:
+                score += 18
+            if comfortable or home["picks"][cid] or fits or gap or pairing:
+                keyed.append((-score, catalog.name(cid), cid))
+    ordered = sorted(keyed) if limit is None else nsmallest(limit, keyed)
+    return [cid for _, _, cid in ordered]
+
+
 def complete_draft(state, catalog, home, enemy, *, until=None, forced=None, alternate_slot=None, projection_cache=None):
     config = state["config"]
     our_side = config["side"]
@@ -220,20 +284,23 @@ def complete_draft(state, catalog, home, enemy, *, until=None, forced=None, alte
             history, rival_history = (home, enemy) if side == our_side else (enemy, home)
             comfort = config["comfort"] if side == our_side else ()
             alternate = alternate_slot is not None and index % 4 == alternate_slot
+            wanted = 2 if alternate else 1
             if projection_cache is None:
-                options = ranked(kind, choices, picks[side], picks[other(side)], history, rival_history,
-                                 comfort, catalog, limit=2 if alternate else 1)
+                options = projection_order(kind, choices, picks[side], picks[other(side)], history, rival_history,
+                                           comfort, catalog, limit=wanted)
             else:
                 # Plain projection scores are independent of which other champions
-                # remain legal. Cache the ordering only within this decision.
-                key = kind, side, tuple(picks[side]), tuple(picks[other(side)])
-                if key not in projection_cache:
-                    rows = ranked(kind, catalog.rows, picks[side], picks[other(side)], history,
-                                  rival_history, comfort, catalog, limit=None)
-                    projection_cache[key] = [{"id": r["id"]} for r in rows]
-                options = [r for r in projection_cache[key] if r["id"] not in banned]
+                # remain legal, so one ordering of the whole roster serves every
+                # projection that reaches the same picks for the same histories.
+                key = (kind, side == our_side, tuple(picks[side]), tuple(picks[other(side)]),
+                       id(history), id(rival_history), tuple(comfort))
+                ordered = projection_cache.get(key)
+                if ordered is None:
+                    ordered = projection_cache[key] = projection_order(
+                        kind, catalog.rows, picks[side], picks[other(side)], history, rival_history, comfort, catalog)
+                options = list(islice((cid for cid in ordered if cid not in banned), wanted))
             if options:
-                champion = options[1 if alternate and len(options) > 1 else 0]["id"]
+                champion = options[1 if alternate and len(options) > 1 else 0]
             else:
                 champion = choices[0]["id"]
         actions.append({**turn, "id": champion})
@@ -308,11 +375,12 @@ def projected_factors(state, catalog, home, enemy, matchup, projection_cache=Non
     return average, full, locks
 
 
-def opponent_pick_chances(state, catalog, home, enemy, after):
+def opponent_pick_chances(state, catalog, home, enemy, after, projection_cache=None):
     side = other(state["config"]["side"])
     chances = {}
     for alternate_slot, weight in PROJECTION_LINES:
-        completed = complete_draft(state, catalog, home, enemy, alternate_slot=alternate_slot)
+        completed = complete_draft(state, catalog, home, enemy, alternate_slot=alternate_slot,
+                                   projection_cache=projection_cache)
         for move in completed["actions"][after + 1:]:
             if move["side"] == side and move["kind"] == "pick" and move["id"]:
                 chances[move["id"]] = chances.get(move["id"], 0.0) + weight
@@ -535,7 +603,7 @@ def tuned_policy(kind, matchup, scouting, policies):
 
 
 def recommendation_candidates(state, prefix, catalog, home, enemy, order, slot, matchup, scouting,
-                              policies, role_data, *, trace=False, role_patch=None):
+                              policies, role_data, *, trace=False, role_patch=None, projection_cache=None):
     config = state["config"]
     side = config["side"]
     turn = order[slot]
@@ -562,7 +630,7 @@ def recommendation_candidates(state, prefix, catalog, home, enemy, order, slot, 
             row["roleConflict"] = turn["kind"] == "pick"
     chances = {}
     if scouting and turn["kind"] == "pick":
-        chances = opponent_pick_chances(prefix, catalog, home, enemy, slot)
+        chances = opponent_pick_chances(prefix, catalog, home, enemy, slot, projection_cache)
         for row in (*rows, *candidates):
             row["laterEvidence"] = later_pick_effects(row, chances, scouting, catalog, config["opponent"],
                                                       net=LATER_NET)
@@ -644,8 +712,10 @@ def score_options(state, catalog, home, enemy, current, matchup, scouting, polic
     next_index = next((i for i in range(start, len(order)) if order[i]["side"] == config["side"]),
                       None) if current else None
     next_us = order[next_index] if next_index is not None else None
+    # One ordering cache per call: its keys pin the histories and comfort list they were ranked with.
+    projection_cache = {}
     if current:
-        baseline = projected_factors(state, catalog, home, enemy, matchup)
+        baseline = projected_factors(state, catalog, home, enemy, matchup, projection_cache)
     else:
         baseline = scoring_factors(state, catalog, home, enemy, matchup), start == len(order), {}
     factors, full, _ = baseline
@@ -672,11 +742,11 @@ def score_options(state, catalog, home, enemy, current, matchup, scouting, polic
     if len(prefix["actions"]) != next_index:
         return next_us, [], score
     slate = recommendation_candidates(state, prefix, catalog, home, enemy, order, next_index, matchup,
-                                      scouting, policies, role_data, trace=True)
+                                      scouting, policies, role_data, trace=True, projection_cache=projection_cache)
     future = future_games(state)
 
     def project(cid):
-        return project_option(prefix, cid, catalog, home, enemy, matchup, baseline, future)
+        return project_option(prefix, cid, catalog, home, enemy, matchup, baseline, future, projection_cache)
 
     if config.get("rotation") and (responses or not config.get("responses")):
         if responses and responses.get("contextual") and config.get("expanded"):
@@ -809,7 +879,7 @@ def analyze(state, catalog, db_path, model=None, scouting_data=None, policies=No
             if projections_affect_rank(our_policy, expected) and projections_affect_rank(their_policy, expected):
                 try:
                     opponent_future = executor.submit(score_options, *opponent_args)
-                except (BrokenProcessPool, OSError):
+                except (BrokenProcessPool, OSError, RuntimeError):
                     pass
     next_us, options, score = score_options(state, catalog, home, enemy, current, matchup, scouting, policies, role_data)
     lineup = set(ours)
@@ -831,8 +901,8 @@ def analyze(state, catalog, db_path, model=None, scouting_data=None, policies=No
     if opponent_future is not None:
         try:
             opponent_result = opponent_future.result()
-        except BrokenProcessPool:
-            pass
+        except Exception:  # noqa: BLE001 - any worker failure falls back to scoring in this process
+            opponent_result = None
     if opponent_result is None and opponent_args is not None:
         opponent_result = score_options(*opponent_args)
     next_opponent, opponent_options, _ = opponent_result or (None, [], None)

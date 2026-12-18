@@ -1,7 +1,8 @@
 """Lane, jungle, roam, vision and objective patterns for a locked draft."""
 
-from collections import Counter, defaultdict
+from collections import Counter, OrderedDict, defaultdict
 from statistics import mean, median
+from threading import Lock
 
 from draft_room.domain.champions import ROLES
 
@@ -61,6 +62,65 @@ def paired_rows(archive):
         if len(rows) == 2:
             pairs += [(rows[0], rows[1]), (rows[1], rows[0])]
     return pairs
+
+
+def newest(row):
+    return row["day"], row["game"]
+
+
+class Pairs(list):
+    """Paired rows that memoize each team's rows, in pair order and newest first. Treat as read-only."""
+    def __init__(self, pairs):
+        super().__init__(pairs)
+        self.teams, self.recent = {}, {}
+
+
+def team_rows(pairs, team, *, recent=False):
+    """A team's rows in pair order, or newest first. The sort is stable, so filtering afterwards is equivalent."""
+    if not team:
+        return []
+    if not isinstance(pairs, Pairs):
+        rows = [row for row, _ in pairs if same_team(row, team)]
+        return sorted(rows, key=newest, reverse=True) if recent else rows
+    # Idempotent writes: concurrent requests may both fill a key with equal lists.
+    key = team.casefold()
+    if key not in pairs.teams:
+        pairs.teams[key] = [row for row, _ in pairs if same_team(row, team)]
+    if recent and key not in pairs.recent:
+        pairs.recent[key] = sorted(pairs.teams[key], key=newest, reverse=True)
+    return (pairs.recent if recent else pairs.teams)[key]
+
+
+_VIEWS, _VIEWS_LOCK, _VIEWS_SIZE = OrderedDict(), Lock(), 4
+
+
+def archive_view(archive):
+    """Pairs and baselines for an archive, computed once per archive object.
+
+    The server loads one archive for its lifetime. Entries hold a reference so the id cannot be reused,
+    and are rebuilt if the length changes. Callers must not mutate the archive rows or the returned values.
+    """
+    with _VIEWS_LOCK:
+        entry = _VIEWS.get(id(archive))
+        if entry and entry[0] is archive and entry[1] == len(archive):
+            _VIEWS.move_to_end(id(archive))
+            return entry[2]
+    pairs = Pairs(paired_rows(archive))
+    view = {"pairs": pairs, "base": baselines(pairs) if pairs else None}
+    with _VIEWS_LOCK:
+        _VIEWS[id(archive)] = (archive, len(archive), view)
+        _VIEWS.move_to_end(id(archive))
+        while len(_VIEWS) > _VIEWS_SIZE:
+            _VIEWS.popitem(last=False)
+    return view
+
+
+def newest_first(archive):
+    """All archive rows, newest first, sorted once per archive object."""
+    view = archive_view(archive)
+    if "newest" not in view:
+        view["newest"] = sorted(archive, key=newest, reverse=True)
+    return view["newest"]
 
 
 def lane_value(row, lane, key):
@@ -253,13 +313,12 @@ def scoped(pairs, team, filters, extractor):
     def collect(rows):
         return [value for row in rows if (value := extractor(row)) is not None]
 
-    with_team = [row for row, _ in pairs if same_team(row, team) and filters(row)]
+    with_team = [row for row in team_rows(pairs, team) if filters(row)]
     any_team = [row for row, _ in pairs if filters(row)]
     for rows, label in ((with_team, "team"), (any_team, "champion")):
         if len(values := collect(rows)) >= MIN_GAMES:
             return values, label
-    recent = sorted((row for row, _ in pairs if same_team(row, team)), key=lambda row: (row["day"], row["game"]),
-                    reverse=True)[:RECENT]
+    recent = team_rows(pairs, team, recent=True)[:RECENT]
     values = collect(recent)
     return (values, "recent") if len(values) >= MIN_GAMES else ([], None)
 
@@ -338,7 +397,9 @@ def jungle_card(pairs, base, team, champion, catalog, *, opposing):
             action += f" Consider {first_lane.lower()} only if the wave allows it."
     return {"title": title, "action": action, "evidence": evidence, "tone": "enemy" if opposing else "info",
             "scope": scope_text(label, team, name, games), "firstLane": first_lane,
-            "start": summary["starts"].most_common(1)[0][0] if summary["starts"] else None}
+            "start": summary["starts"].most_common(1)[0][0] if summary["starts"] else None,
+            "map": {"kind": "jungle", "side": "theirs" if opposing else "ours", "firstLane": first_lane,
+                    "start": summary["starts"].most_common(1)[0][0] if summary["starts"] else None}}
 
 
 def roam_card(pairs, base, team, support, bot, catalog, bot_verdict, *, opposing):
@@ -369,6 +430,8 @@ def roam_card(pairs, base, team, support, bot, catalog, bot_verdict, *, opposing
                 f"Roamed heavily (20%+ of the window) in {roamers}/{len(rows)} games, mostly toward {target}"]
     if first:
         evidence.append(f"Median first roam at {clock(median(first))}")
+    # Where the card sits on the game plan map.
+    roam_place = {"kind": "roam", "side": "theirs" if opposing else "ours", "to": "Mid" if mid >= top else "Top"}
     if opposing:
         heavy = roam >= max(HIGH_ROAM, 1.25 * league)
         title = f"Their {name} {'roams often' if heavy else 'stays in lane'}"
@@ -377,7 +440,8 @@ def roam_card(pairs, base, team, support, bot, catalog, bot_verdict, *, opposing
                   f"Expect constant 2v2 pressure from {name}. Don't send our support away unless bot has "
                   "priority and the wave is crashed.")
         scope = scope_text(label, team, name, len(rows))
-        return {"title": title, "action": action, "evidence": evidence, "tone": "enemy", "scope": scope}
+        return {"title": title, "action": action, "evidence": evidence, "tone": "enemy", "scope": scope,
+                "map": roam_place if heavy else {"kind": "lane", "lane": "Bot", "side": "theirs"}}
     gold = [lane_value(row, "Bot", "gold10") for (row, _), entry in zip(duo, rows)
             if entry["roam"] >= HIGH_ROAM and lane_value(row, "Bot", "gold10") is not None]
     if gold:
@@ -387,13 +451,14 @@ def roam_card(pairs, base, team, support, bot, catalog, bot_verdict, *, opposing
     scope = (f"{carry} + {name} · {len(rows)} games" if label == "duo"
              else f"All teams on {name} · {len(rows)} games")
     if friendly:
-        return {"title": f"{name} can roam", "tone": "gain", "scope": scope, "evidence": evidence,
+        return {"title": f"{name} can roam", "tone": "gain", "scope": scope, "evidence": evidence, "map": roam_place,
                 "action": f"After crashing the bot wave, move {name} toward {target}. {carry} holds the next "
                           "wave under turret and resets on the same timer."}
     reason = ("the bot matchup is unfavourable" if bot_verdict == "disadvantage"
               else "bot falls behind when the support leaves" if tested
               else "pro teams rarely roam with this duo, so the lane hasn't been tested without support")
     return {"title": f"Keep {name} with {carry}", "tone": "risk", "scope": scope, "evidence": evidence,
+            "map": {"kind": "lane", "lane": "Bot", "side": "ours"},
             "action": f"Roam only after a crashed wave and a reset, because {reason}. Let the jungler cover the "
                       "other lanes instead."}
 
@@ -415,9 +480,7 @@ def vision_summary(rows):
 
 
 def recent_rows(pairs, team, keep=lambda row: True):
-    rows = sorted((row for row, _ in pairs if same_team(row, team) and keep(row)),
-                  key=lambda row: (row["day"], row["game"]), reverse=True)
-    return rows[:RECENT]
+    return [row for row in team_rows(pairs, team, recent=True) if keep(row)][:RECENT]
 
 
 def vision_cards(pairs, base, team, *, opposing):
@@ -483,7 +546,13 @@ def vision_cards(pairs, base, team, *, opposing):
                                        f"{percent(league['jungleWard'])})"],
                           "action": "They place more of their own wards and sweep less. Our deep wards "
                                     "and Control Wards in river are likelier to survive."})
+    for card in cards:
+        card["map"] = {"kind": "vision", "side": "theirs" if opposing else "ours", "spot": "river"}
     return cards
+
+
+# Pits for objective cards on the game plan map. Grubs and Herald share the top-side pit.
+OBJECTIVE_PITS = {"first dragon": "dragon", "first void grubs": "baron", "first Rift Herald": "baron"}
 
 
 def objective_card(pairs, team, *, opposing):
@@ -518,16 +587,18 @@ def objective_card(pairs, team, *, opposing):
     else:
         title = f"{who} objective results"
         action = "Track nearby lane push and jungle position before choosing the first setup."
+    place = {"kind": "objective", "side": "theirs" if opposing else "ours",
+             "objective": OBJECTIVE_PITS.get(label), "lane": Counter(took).most_common(1)[0][0] if took else None}
     return {"title": title, "action": action, "evidence": evidence, "scope": f"{team} · last {len(rows)} games",
-            "tone": "enemy" if opposing else "info"}
+            "tone": "enemy" if opposing else "info", "map": place}
 
 
 def analyze_patterns(archive, our_plan, their_plan, catalog, teams):
     """Return lane cards and plan cards built from the macro scouting archive."""
-    pairs = paired_rows(archive or [])
+    view = archive_view(archive) if archive else {"pairs": None}
+    pairs, base = view["pairs"], view.get("base")
     if not pairs:
         return None
-    base = baselines(pairs)
     ours = {role: cid for cid, role in our_plan.items()}
     theirs = {role: cid for cid, role in their_plan.items()}
     if len(ours) != len(ROLES) or len(theirs) != len(ROLES):
@@ -543,12 +614,15 @@ def analyze_patterns(archive, our_plan, their_plan, catalog, teams):
     plan, counter, vision = [], [], []
     if focus:
         plan.append({"title": f"Possible focus: play around {focus['label'].lower()}", "tone": "gain",
+                     "map": {"kind": "lane", "lane": focus["lane"], "side": "ours"},
                      "action": focus["action"], "evidence": focus["notes"][:2],
                      "scope": f"{focus['ours']} vs {focus['theirs']} · {focus['scope']}"})
     if weak:
         plan.append({"title": f"Protect {weak['label'].lower()}", "tone": "risk", "action": weak["action"],
+                     "map": {"kind": "lane", "lane": weak["lane"], "side": "ours"},
                      "evidence": weak["notes"][:2], "scope": f"{weak['ours']} vs {weak['theirs']} · {weak['scope']}"})
         counter.append({"title": f"Potential pressure: {weak['label'].lower()}", "tone": "enemy",
+                        "map": {"kind": "lane", "lane": weak["lane"], "side": "theirs"},
                         "action": f"If they commit to {weak['lane'].lower()}, check {OBJECTIVE_SIDE[weak['lane']]}. "
                                   "Trade across the map only with nearby priority.",
                         "evidence": weak["notes"][:2], "scope": weak["scope"]})

@@ -1,4 +1,4 @@
-import {$, champName, normalize, teamLogo, ui} from "./shared.mjs";
+import {$, champName, escapeHtml, normalize, teamLogo, ui} from "./shared.mjs";
 
 const teamFields = [["team", "Team"], ["opponent", "Opponent"]];
 const customTeam = ":custom";
@@ -60,17 +60,50 @@ function populateTeamChoices(form, currentNames) {
   }
 }
 
+// Inside a series, settings that can no longer change are hidden rather than shown disabled.
 function updateDraftSettings(form) {
-  const {actions, games} = form.dataset.creating === "true" ? ui.initial.state : ui.result.state;
+  const creating = form.dataset.creating === "true";
+  const {actions, games, config} = creating ? ui.initial.state : ui.result.state;
   const active = actions.length > 0;
   const lcsChoices = games.length > 0 && form.elements.rules.value === "lcs";
-  form.elements.side.disabled = active || lcsChoices;
-  form.elements.first.disabled = active || lcsChoices;
-  form.elements.rules.disabled = active;
-  form.elements.patch.disabled = active || games.length > 0;
-  $("#patchHelp").textContent = form.elements.patch.disabled
-    ? "Start a new series to change the tournament patch."
-    : "Choose the event’s patch to apply LCS champion restrictions. Add event-specific disables below.";
+  const locks = {series: !creating, rules: active, sides: active || lcsChoices, patch: active || games.length > 0};
+  for (const element of form.querySelectorAll("[data-lock]")) {
+    const locked = Boolean(locks[element.dataset.lock]);
+    element.hidden = locked;
+    for (const control of element.querySelectorAll("select, input")) control.disabled = locked;
+  }
+  if (!creating) for (const field of ["#demoTeamField", "#demoOpponentField"]) $(field).hidden = true;
+  const notes = [];
+  if (locks.sides) notes.push(lcsChoices ? "Map side and pick order follow Right of Choice after Game 1."
+    : "Map side, pick order and rules are fixed while a draft is in progress.");
+  if (!creating && locks.patch && config.patch) notes.push("The tournament patch is fixed once the series starts.");
+  $("#settingsLockedNote").hidden = !notes.length;
+  $("#settingsLockedNote").textContent = notes.join(" ");
+  const summary = $("#settingsSummary");
+  summary.hidden = creating;
+  if (!creating) {
+    const facts = ["Best of " + config.format, config.fearless ? "Full Fearless" : "Tournament draft",
+      config.rules === "lcs" ? "LCS Right of Choice" : "Manual sides", config.patch ? "Patch " + config.patch : "Custom patch"];
+    summary.innerHTML = '<div class="settings-teams">' + teamLogo(config.team) + "<strong>" + escapeHtml(config.team)
+      + '</strong><span>vs</span><strong>' + escapeHtml(config.opponent) + "</strong>" + teamLogo(config.opponent) + "</div>"
+      + '<div class="settings-facts">' + facts.map(fact => "<span>" + escapeHtml(fact) + "</span>").join("") + "</div>";
+  }
+}
+
+function showSettingsTab(name, focus = false) {
+  for (const tab of document.querySelectorAll("[data-settings-tab]")) {
+    const selected = tab.dataset.settingsTab === name;
+    tab.setAttribute("aria-selected", String(selected));
+    tab.tabIndex = selected ? 0 : -1;
+    const panel = document.getElementById(tab.getAttribute("aria-controls"));
+    const showing = !panel.hidden;
+    panel.hidden = !selected;
+    if (selected && !showing && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+      panel.animate([{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}],
+        {duration: 260, easing: "cubic-bezier(.22,1,.36,1)"});
+    }
+    if (selected && focus) tab.focus();
+  }
 }
 
 export function openSettings(config, creating = false) {
@@ -78,6 +111,9 @@ export function openSettings(config, creating = false) {
   const form = $("#settingsForm");
   form.dataset.creating = String(creating);
   $("#settingsTitle").textContent = creating ? "New series settings" : "Match settings";
+  $("#settingsSubtitle").textContent = creating ? "Choose the teams, format and tournament rules for this rehearsal."
+    : "Tournament rules and the ranking engine for this rehearsal.";
+  showSettingsTab("match");
   $("#saveSettings").textContent = creating ? "Start series" : "Save settings";
   for (const field of ["team","opponent","side","first","format","source","rules","patch"]) form.elements[field].value = config[field];
   for (const field of ["comfort","disabled"]) form.elements[field].value = config[field].map(champName).join(", ");
@@ -111,13 +147,28 @@ export function bindSettings(operation, createSeries) {
     settings.elements[name].addEventListener("input", () => updateTeamField(settings, name, suffix));
   }
   settings.elements.rules.addEventListener("change", event => updateDraftSettings(event.target.form));
+  const tabs = document.querySelector(".settings-tabs");
+  tabs.addEventListener("click", event => {
+    const tab = event.target.closest("[data-settings-tab]");
+    if (tab) showSettingsTab(tab.dataset.settingsTab);
+  });
+  tabs.addEventListener("keydown", event => {
+    if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
+    event.preventDefault();
+    const names = [...tabs.querySelectorAll("[data-settings-tab]")].map(tab => tab.dataset.settingsTab);
+    const current = names.indexOf(tabs.querySelector('[aria-selected="true"]').dataset.settingsTab);
+    const next = {ArrowRight: (current + 1) % names.length, ArrowLeft: (current + names.length - 1) % names.length,
+      Home: 0, End: names.length - 1}[event.key];
+    showSettingsTab(names[next], true);
+  });
   settings.addEventListener("submit", event=>{
     event.preventDefault();
     const form = event.currentTarget;
     const fields = new FormData(form);
     try {
       const config = Object.fromEntries(fields);
-      for (const field of ["side", "first", "rules", "patch"]) {
+      // Locked fields are disabled, so FormData skips them; keep their current values.
+      for (const field of ["side", "first", "rules", "patch", "format", "source"]) {
         config[field] ??= form.elements[field].value;
       }
       for (const [name, suffix] of teamFields) {

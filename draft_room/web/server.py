@@ -10,6 +10,8 @@ from multiprocessing import get_context
 import re
 from secrets import token_urlsafe
 import sqlite3
+from threading import Lock
+import traceback
 from urllib.parse import parse_qsl, quote, urlsplit
 
 from draft_room.analysis.coach import analyze, is_explanation_question, local_answer, report
@@ -36,7 +38,7 @@ ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javasc
           "/series.mjs": ("series.mjs", "text/javascript"),
           "/styles.css": ("styles.css", "text/css"),
           **{f"/draft/{name}.mjs": (f"draft/{name}.mjs", "text/javascript")
-             for name in ("board", "coaching", "macro", "recommendations", "settings", "shared")},
+             for name in ("board", "coaching", "macro", "recommendations", "result", "rift", "settings", "shared")},
           **{f"/roles/{role.lower()}.png": (f"roles/{role.lower()}.png", "image/png") for role in ROLES}}
 
 
@@ -49,6 +51,13 @@ def champion_win_records(appearances):
         record[0] += win
         record[1] += 1
     return records
+
+
+class SupersededAnalysis(LibraryError):
+    """A newer analysis request for the same series arrived while this one waited."""
+
+    def __init__(self):
+        super().__init__(409, "A newer analysis request replaced this one.")
 
 
 class App:
@@ -68,6 +77,9 @@ class App:
         self.accounts = Accounts(runtime / "openai-registration.json", origin)
         self.library = Library(runtime / "series.sqlite3")
         self.knowledge = (ROOT / "COACHING.md").read_text(encoding="utf-8")
+        # Per-series analysis slots: (owner, id) -> {"lock", "ticket", "users"}. Entries are dropped when unused.
+        self._analysis_slots = {}
+        self._analysis_guard = Lock()
         if not offline:
             try:
                 self.catalog.refresh()
@@ -141,8 +153,7 @@ class App:
         if type(data.get("revision")) is not int or data["revision"] != revision:
             raise LibraryError(409, "This series changed in another tab. Reopen it to see the latest draft.")
         if path == "/api/series/analysis":
-            result = self.full_state(state)
-            return {name: result[name] for name in ("analysis", "playerPools", "report")}
+            return self.series_analysis(owner, key, revision, state)
         op = data["operation"]
         if op["type"] == "new-series" or op.get("resetMatchup"):
             raise ValueError("Create a separate series from the series list.")
@@ -153,6 +164,31 @@ class App:
         if result["state"] != saved:
             revision = self.library.save(owner, key, revision, result["state"])
         return {**result, "seriesId": key, "revision": revision}
+
+    def series_analysis(self, owner, key, revision, state):
+        # Analyses are CPU heavy. Run one at a time per series and skip requests that a newer
+        # request or a saved change made obsolete while they waited; the browser has already dropped them.
+        slot_key = (owner, key)
+        with self._analysis_guard:
+            slot = self._analysis_slots.setdefault(slot_key, {"lock": Lock(), "ticket": 0, "users": 0})
+            slot["ticket"] += 1
+            slot["users"] += 1
+            ticket = slot["ticket"]
+        try:
+            with slot["lock"]:
+                with self._analysis_guard:
+                    superseded = slot["ticket"] != ticket
+                if superseded:
+                    raise SupersededAnalysis()
+                if self.library.load(owner, key)[1] != revision:
+                    raise LibraryError(409, "This series changed in another tab. Reopen it to see the latest draft.")
+                result = self.full_state(state)
+                return {name: result[name] for name in ("analysis", "playerPools", "report")}
+        finally:
+            with self._analysis_guard:
+                slot["users"] -= 1
+                if not slot["users"]:
+                    del self._analysis_slots[slot_key]
 
     def model_answer(self, browser, text, state, analysis):
         catalog = self.catalog
@@ -278,6 +314,12 @@ class Handler(BaseHTTPRequestHandler):
             elif target.path == "/api/account/logout":
                 app.library.sign_out(account)
                 self.json(200, {"user": None}, account="")
+            elif target.path == "/api/series/delete":
+                key = data.get("id")
+                if not isinstance(key, str):
+                    raise ValueError("Choose a series to delete.")
+                app.library.delete(self.owner(account), key)
+                self.json(200, {"deleted": key})
             elif target.path in ("/api/series/create", "/api/series/open", "/api/series/action", "/api/series/analysis"):
                 self.json(200, app.saved_series(target.path, data, self.owner(account), browser))
             elif target.path == "/auth/start":
@@ -293,12 +335,18 @@ class Handler(BaseHTTPRequestHandler):
             else:
                 self.json(404, {"error": "Page not found."})
         except LibraryError as error:
-            self.json(error.status, {"error": str(error)})
+            body = {"error": str(error)}
+            if isinstance(error, SupersededAnalysis):
+                body["superseded"] = True
+            self.json(error.status, body)
         except (ValueError, KeyError, TypeError, AttributeError) as error:
             message = str(error) if type(error) in (ValueError, AccountError) else "Invalid draft input."
             self.json(400, {"error": message})
         except (OSError, sqlite3.Error):
             self.json(503, {"error": "A local data source is unavailable. Try reopening the app."})
+        except Exception:
+            traceback.print_exc()
+            self.json(500, {"error": "Draft Room hit an internal error. Try again."})
 
     do_GET = handle_request
     do_POST = handle_request

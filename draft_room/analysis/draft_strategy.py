@@ -16,6 +16,11 @@ SIDE_PRESSURE = set("Camille Fiora Gwen Jax Tryndamere Yorick".split())
 WAVE_CLEAR = set("Anivia Azir Hwei Orianna Sivir Taliyah Viktor Xerath Ziggs".split())
 
 
+def lane_order(role):
+    # Sets of strings iterate in a per-process order; keep lanes in a stable order.
+    return ROLES.index(role) if role in ROLES else len(ROLES), role
+
+
 class RolePlans:
     def __init__(self, catalog, data, team, patch):
         self.catalog = catalog
@@ -41,11 +46,15 @@ class RolePlans:
             eligible.add(primary)
             weights = {role: (archive.get(role, 0) / total
                               + 1.5 * team.get(role, 0) / (sum(team.values()) + 4)
-                              + patch.get(role, 0) / (sum(patch.values()) + 8)) for role in eligible}
+                              + patch.get(role, 0) / (sum(patch.values()) + 8)) for role in sorted(eligible, key=lane_order)}
         else:
             fallback = self.catalog.by_id.get(cid, {}).get("roles", ())
             weights = {role: .5 + archive.get(role, 0) + team.get(role, 0)
-                       for role in set(fallback) | archive.keys()}
+                       for role in sorted(set(fallback) | archive.keys(), key=lane_order)}
+            if not weights:
+                # A champion with no known lane (e.g. a new release) must not make
+                # every lineup containing it infeasible: let it fill any lane, weakly.
+                weights = dict.fromkeys(ROLES, .1)
         self.weights[cid] = weights
         return weights
 

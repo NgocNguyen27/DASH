@@ -6,7 +6,7 @@ from draft_room.analysis.draft_strategy import (
     DIVE, HYPERCARRY, PEEL, POKE, SIDE_PRESSURE, composition_profile,
 )
 from draft_room.analysis.execution import game_plan
-from draft_room.analysis.game_patterns import analyze_patterns
+from draft_room.analysis.game_patterns import analyze_patterns, newest, newest_first
 from draft_room.domain.champions import ENGAGE, FRONTLINE, ROLES
 
 ARCHETYPES = {
@@ -81,11 +81,12 @@ OPPONENT_ACTIONS = {
                   "Track stacked waves and missing players. Hold vision around the lane entrances and get cover before the wave hits."),
 }
 
-def comparable_drafts(archive, picks, plan, catalog):
+def comparable_drafts(archive, picks, plan, catalog, *, ordered=None):
+    """Pass ordered (the archive newest first) to reuse one sort across calls."""
     current = {role: champion for champion, role in plan.items()}
     tiers = [[], [], []]
     current_picks = set(picks)
-    for row in sorted(archive, key=lambda row: (row["day"], row["game"]), reverse=True):
+    for row in sorted(archive, key=newest, reverse=True) if ordered is None else ordered:
         swaps = len(current_picks - set(row["picks"]))
         if swaps > 2:
             continue
@@ -162,8 +163,9 @@ def recommendations(primary, comparison, patterns, group, *, opposing=False):
 
 
 def analyze_macro(archive, ours, opponents, our_plan, their_plan, catalog, source, teams=("", "")):
-    own = comparable_drafts(archive or [], ours, our_plan, catalog)
-    rival = comparable_drafts(archive or [], opponents, their_plan, catalog)
+    ordered = newest_first(archive) if archive else []
+    own = comparable_drafts(archive or [], ours, our_plan, catalog, ordered=ordered)
+    rival = comparable_drafts(archive or [], opponents, their_plan, catalog, ordered=ordered)
     wins = [entry for entry in own if entry[0]["win"]]
     losses = [entry for entry in own if not entry[0]["win"]]
     rival_wins = [entry for entry in rival if entry[0]["win"]]

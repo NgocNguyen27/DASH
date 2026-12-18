@@ -81,7 +81,8 @@ class Demand:
         self.links = {}
 
     def scores(self, slot, side, previous):
-        if slot not in self.base:
+        # Base demand depends on the acting side, so key it by (slot, side).
+        if (slot, side) not in self.base:
             turn = self.order[slot]
             phase = str(turn["phase"])
             slot_counts = self.data["slots"][slot]
@@ -90,7 +91,7 @@ class Demand:
             target = side if turn["kind"] == "pick" else 1 - side
             # A ban targets the other lineup, but the actor determines whether to use player evidence.
             pool = self.pools[target] if self.pool_side in (None, turn["side"]) else {}
-            self.base[slot] = {
+            self.base[slot, side] = {
                 cid: .19 * log1p(slot_counts.get(cid, 0)) + .18 * log1p(phase_counts.get(cid, 0))
                 + .12 * log1p(patch_counts.get(cid, 0)) + .43 * log1p(14 * pool.get(cid, 0))
                 for cid in phase_counts.keys() | pool.keys()
@@ -100,4 +101,4 @@ class Demand:
             links = self.data["transitions"].get(key, {})
             total = sum(links.values())
             self.links[key] = {cid: .27 * log1p(20 * n / (total + 18)) for cid, n in links.items()}
-        return self.base[slot], self.links[key]
+        return self.base[slot, side], self.links[key]

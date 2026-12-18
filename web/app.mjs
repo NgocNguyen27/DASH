@@ -1,22 +1,70 @@
-import {$, canApply, showNotice, ui} from "./draft/shared.mjs";
+import {$, canApply, failedImages, showNotice, ui} from "./draft/shared.mjs";
 import {bindCoaching, renderCoaching} from "./draft/coaching.mjs";
 import {renderBoard, renderDraftScore, renderPool} from "./draft/board.mjs";
 import {bindGamePlan, renderMacro} from "./draft/macro.mjs";
 import {bindRecommendationTabs, renderRecommendationLoading, renderRecommendations, showRecommendation} from "./draft/recommendations.mjs";
 import {bindSettings} from "./draft/settings.mjs";
+import {bindResult, renderResult} from "./draft/result.mjs";
 import {bindSeries, renderSeriesGames} from "./series.mjs";
 
-async function api(path, body, signal) {
-  const response = await fetch(path, body === undefined ? {signal} : {
-    method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
-    signal,
-  });
-  const data = await response.json();
-  if (!response.ok) throw Object.assign(new Error(data.error || "Request failed."), {status: response.status});
+const ACTION_TIMEOUT = 30_000, ANALYSIS_TIMEOUT = 90_000;
+
+// Combines the caller's signal with a timeout. timedOut() tells a timeout apart from a caller abort.
+function withTimeout(signal, ms) {
+  const timeout = AbortSignal.timeout?.(ms);
+  if (timeout && AbortSignal.any) {
+    return {signal: signal ? AbortSignal.any([signal, timeout]) : timeout, timedOut: () => timeout.aborted, done() {}};
+  }
+  const controller = new AbortController();
+  let expired = false;
+  const timer = setTimeout(() => { expired = true; controller.abort(); }, ms);
+  const forward = () => controller.abort();
+  if (signal?.aborted) controller.abort();
+  else signal?.addEventListener("abort", forward, {once: true});
+  return {signal: controller.signal, timedOut: () => expired,
+    done() { clearTimeout(timer); signal?.removeEventListener("abort", forward); }};
+}
+
+async function api(path, body, signal, timeout = ACTION_TIMEOUT) {
+  const limit = withTimeout(signal, timeout);
+  let response, data = null;
+  try {
+    response = await fetch(path, body === undefined ? {signal: limit.signal} : {
+      method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body),
+      signal: limit.signal,
+    });
+    const text = await response.text();
+    try { data = text ? JSON.parse(text) : null; } catch { data = null; }
+  } catch (error) {
+    if (signal?.aborted) throw error;
+    if (limit.timedOut()) throw Object.assign(new Error("The request timed out."), {timeout: true});
+    if (error instanceof TypeError) throw new Error("Draft Room could not be reached. Check that the app is still running.");
+    throw error;
+  } finally {
+    limit.done();
+  }
+  if (!response.ok) {
+    const message = typeof data?.error === "string" && data.error ? data.error : "Request failed (HTTP " + response.status + ").";
+    throw Object.assign(new Error(message), {status: response.status, superseded: data?.superseded === true});
+  }
+  if (data === null || typeof data !== "object") throw new Error("Draft Room sent an unreadable response.");
   return data;
 }
 
-let analysisRequest;
+// After a 409 the saved series moved on (another tab). Retry cannot succeed, so offer a reload instead.
+let conflict = false;
+function showConflict(message, notice = false) {
+  conflict = true;
+  for (const selector of ["#retryAnalysis", "#retryGamePlan"]) $(selector).textContent = "Reload series";
+  if (notice) showNotice(message, "warning", {label: "Reload series", run: () => window.location.reload()});
+}
+
+function retryAnalysis() {
+  if (conflict) window.location.reload();
+  else loadAnalysis();
+}
+
+let analysisRequest, analysisTimer;
 function renderAnalysis(error = "") {
   const pending = ui.busy || !ui.result.analysis;
   const waiting = pending && !error;
@@ -36,14 +84,22 @@ function renderAnalysis(error = "") {
   renderRecommendations();
 }
 
-async function loadAnalysis() {
+// Debounced: rapid actions only send the last analysis request. The pending controller counts as in flight.
+function loadAnalysis() {
   const draft = ui.result;
   analysisRequest?.abort();
+  clearTimeout(analysisTimer);
   const request = new AbortController();
   analysisRequest = request;
   renderAnalysis();
+  analysisTimer = setTimeout(() => fetchAnalysis(draft, request), 200);
+}
+
+async function fetchAnalysis(draft, request) {
   try {
-    const result = await api("/api/series/analysis", {id: draft.seriesId, revision: draft.revision}, request.signal);
+    if (ui.result !== draft || request.signal.aborted) return;
+    const result = await api("/api/series/analysis", {id: draft.seriesId, revision: draft.revision},
+      request.signal, ANALYSIS_TIMEOUT);
     if (ui.result !== draft || request.signal.aborted) return;
     Object.assign(draft, result);
     renderBoard();
@@ -51,7 +107,11 @@ async function loadAnalysis() {
   } catch (error) {
     if (ui.result !== draft || request.signal.aborted) return;
     if (error.status === 401) series.expired(error.message);
-    else renderAnalysis(error.message);
+    else {
+      // A superseded 409 means a newer request replaced this one (normally already aborted here).
+      if (error.status === 409 && !error.superseded) showConflict(error.message);
+      renderAnalysis(error.message);
+    }
   } finally {
     if (analysisRequest === request) analysisRequest = null;
   }
@@ -63,6 +123,7 @@ function render(previousCount = ui.result.state.actions.length) {
   renderBoard();
   renderPool();
   renderSeriesGames();
+  renderResult();
   // Only animate committed turns. Busy renders, restored drafts and filters reuse the same board.
   if (count > previousCount) {
     for (let index = previousCount; index < count; index++) {
@@ -98,6 +159,10 @@ async function operation(op, onComplete, dialogError = null) {
     if (onComplete) onComplete(response);
   } catch (error) {
     if (error.status === 401) series.expired(error.message);
+    else if (error.status === 409) {
+      if (dialogError) dialogError.textContent = error.message;
+      showConflict(error.message, true);
+    }
     else if (dialogError) dialogError.textContent = error.message;
     else showNotice(error.message);
   } finally {
@@ -116,6 +181,7 @@ function apply(id, action = ui.result?.next) {
 document.addEventListener("error", event => {
   const img = event.target;
   if (!(img instanceof HTMLImageElement) || !img.dataset.initial) return;
+  failedImages.add(img.getAttribute("src"));
   const label = document.createElement("span");
   label.className = "initial";
   label.textContent = img.dataset.initial;
@@ -128,19 +194,13 @@ const series = bindSeries(api, result => {
   render();
   loadAnalysis();
 });
-$("#retryAnalysis").addEventListener("click", loadAnalysis);
-$("#retryGamePlan").addEventListener("click", loadAnalysis);
+$("#retryAnalysis").addEventListener("click", retryAnalysis);
+$("#retryGamePlan").addEventListener("click", retryAnalysis);
 bindSettings(operation, series.create);
 bindGamePlan();
 bindCoaching();
 bindRecommendationTabs();
-$("#choiceActions").addEventListener("click", event => {
-  const button = event.target.closest("[data-axis]");
-  const turn = ui.result?.choiceTurn;
-  if (turn && button && !button.disabled) {
-    operation({type:"choose", team:turn.team, axis:button.dataset.axis, value:button.dataset.value});
-  }
-});
+bindResult(operation);
 document.querySelectorAll(".close-dialog").forEach(button => button.addEventListener("click", ()=>button.closest("dialog").close()));
 for (const [selector, opponent] of [["#recommendations", false], ["#opponentRecommendations", true]]) {
   $(selector).addEventListener("click", event => {
@@ -166,7 +226,11 @@ $("#filters").addEventListener("click", event=>{
   for (const choice of $("#filters").children) choice.setAttribute("aria-pressed", String(choice === button));
   renderPool();
 });
-$("#champSearch").addEventListener("input", ()=>ui.result && renderPool());
+let searchTimer;
+$("#champSearch").addEventListener("input", ()=>{
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(()=>ui.result && renderPool(), 120);
+});
 $("#availableOnly").addEventListener("change", ()=>ui.result && renderPool());
 $("#compositionFilter").addEventListener("change", ()=>ui.result && renderPool());
 $("#skipButton").addEventListener("click", ()=>apply(null));
@@ -179,19 +243,6 @@ $("#clearButton").addEventListener("click", ()=>{
   if (window.confirm("Clear this game's picks and bans?"))
     operation({type:"new-game"}, () => showNotice("Draft cleared.", "info"));
 });
-$("#completeButton").addEventListener("click", ()=>{
-  const config = ui.result.state.config;
-  $('[data-winner="us"]').textContent = config.team;
-  $('[data-winner="them"]').textContent = config.opponent;
-  $("#resultDialog").showModal();
-});
-$("#resultDialog").addEventListener("click", event=>{
-  const button = event.target.closest("[data-winner]");
-  if (!button) return;
-  $("#resultDialog").close();
-  operation({type:"finish",winner:button.dataset.winner}, () => showNotice("Game recorded.", "info"));
-});
-
 async function start() {
   try {
     const data = await api("/api/bootstrap?setup=1");
@@ -213,3 +264,13 @@ async function start() {
 }
 
 start();
+
+// Scrollbars stay hidden until an area scrolls (or is hovered); then the thumb shows briefly.
+const scrollTimers = new WeakMap();
+document.addEventListener("scroll", event => {
+  const element = event.target === document ? document.documentElement : event.target;
+  if (!(element instanceof Element)) return;
+  element.classList.add("is-scrolling");
+  window.clearTimeout(scrollTimers.get(element));
+  scrollTimers.set(element, window.setTimeout(() => element.classList.remove("is-scrolling"), 900));
+}, {capture: true, passive: true});

@@ -1,5 +1,8 @@
-import {$, champName, escapeHtml, portrait, teamLogo, ui} from "./draft/shared.mjs";
+import {$, champName, escapeHtml, portrait, showNotice, teamLogo, ui} from "./draft/shared.mjs";
 import {openSettings} from "./draft/settings.mjs";
+
+const TRASH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M10 11v6M14 11v6'
+  + 'M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
 
 function showScreen(name) {
   toggleSeriesMenu(false);
@@ -79,10 +82,16 @@ export function bindSeries(api, mountDraft) {
           <span class="series-team">${teamLogo(row.opponent)}<span>${escapeHtml(row.opponent)}</span></span>
         </h2><p>${escapeHtml(date)} · Best of ${row.format} · ${row.wins.us}–${row.wins.them}</p></div>
         <div class="series-list-actions"><span class="series-phase">${escapeHtml(row.phase)}</span>
-        <a class="button subtle" href="/series/${encodeURIComponent(row.id)}">${row.phase === "Series complete" ? "Review" : "Continue"}</a></div>`;
+        <a class="button subtle" href="/series/${encodeURIComponent(row.id)}">${row.phase === "Series complete" ? "Review" : "Continue"}</a>
+        <button type="button" class="series-delete" data-delete-series="${escapeHtml(row.id)}"
+          aria-label="Delete series ${escapeHtml(row.team)} vs ${escapeHtml(row.opponent)}" title="Delete series">${TRASH_ICON}</button></div>`;
+      item.dataset.series = row.id;
       return item;
     }));
   }
+
+  // Lets run() report draft-screen errors as toasts through the same textContent interface.
+  const toastTarget = {id: "toast", hidden: true, set textContent(message) { if (message) showNotice(message); }};
 
   async function run(task, errorElement, pendingButton, pendingLabel) {
     if (working || ui.busy) return;
@@ -149,7 +158,40 @@ export function bindSeries(api, mountDraft) {
   $("#signOutButton").addEventListener("click", () => run(async () => {
     await api("/api/account/logout", {});
     window.location.replace("/");
-  }, $("#draftScreen").hidden ? $("#seriesError") : $("#notice"), $("#signOutButton"), "Signing out…"));
+  }, $("#draftScreen").hidden ? $("#seriesError") : toastTarget, $("#signOutButton"), "Signing out…"));
+  $("#seriesList").addEventListener("click", async event => {
+    const button = event.target.closest("[data-delete-series]");
+    if (!button || button.disabled || working) return;
+    const item = button.closest(".series-list-item");
+    const name = item.querySelector(".series-matchup")?.textContent.replace(/\s+/g, " ").trim() || "this series";
+    if (!window.confirm("Delete " + name + "? It will no longer appear in My series.")) return;
+    button.disabled = true;
+    try {
+      await api("/api/series/delete", {id: button.dataset.deleteSeries});
+    } catch (error) {
+      button.disabled = false;
+      $("#seriesError").textContent = error.message;
+      if (error.status === 401) showAccount(null);
+      return;
+    }
+    showNotice("Series deleted.", "info");
+    const done = () => {
+      if (!item.isConnected) return;
+      item.remove();
+      if (!$("#seriesList").querySelector(".series-list-item")) {
+        $("#seriesList").textContent = "Create a series to start your first draft.";
+      }
+    };
+    if (window.matchMedia("(prefers-reduced-motion: reduce)").matches) return done();
+    // Fade the card out, then let the list close the gap.
+    const height = item.offsetHeight;
+    item.animate([{opacity: 1, transform: "none", height: height + "px"},
+      {opacity: 0, transform: "translateX(24px) scale(.97)", height: height + "px", offset: .55},
+      {opacity: 0, transform: "translateX(24px) scale(.97)", height: "0px", marginBottom: "0px", paddingBlock: "0px"}],
+      {duration: 460, easing: "cubic-bezier(.4,0,.2,1)"}).finished.then(done, done);
+    // A hidden tab does not advance animations; make sure the card still goes.
+    window.setTimeout(done, 520);
+  });
   $("#createSeries").addEventListener("click", () => {
     if (!working && ui.initial) openSettings(ui.initial.state.config, true);
   });

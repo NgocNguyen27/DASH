@@ -13,6 +13,15 @@ from draft_room.analysis.responses import Demand
 from draft_room.domain.champions import CARRY, ENGAGE, FRONTLINE, MAGIC, PAIRINGS
 from draft_room.domain.state import blocked, other, schedule
 
+GROUPS = (ENGAGE, FRONTLINE, MAGIC, CARRY)
+# Champion -> known two-champion partners, so lookups need no per-ally frozensets.
+PARTNERS = {}
+for _pair in PAIRINGS:
+    if len(_pair) == 2:
+        _a, _b = _pair
+        PARTNERS.setdefault(_a, set()).add(_b)
+        PARTNERS.setdefault(_b, set()).add(_a)
+
 
 def horizon(order, slot):
     """Include consecutive selections, the opposing rotation and our next response."""
@@ -74,30 +83,45 @@ def rotation_lines(state, catalog, home, enemy, roles, candidates, *, responses=
             return 4 * team + .12 * log1p(patch) + .045 * log1p(archive) + .35 * comfort
         values.append({cid: priority(cid) for cid in pool})
 
-    @lru_cache(maxsize=256)
+    # Per-champion terms shared by search nodes. Each keeps the original float operation order.
+    starts, ban_terms, demand_terms = {}, {}, {}
+
+    # Search nodes rarely repeat, but later callers reuse root and next-pick keys. Memory is per call.
+    @lru_cache(maxsize=None)
     def choices(side, ours, theirs, kind, index, previous, *, complete=False):
         target = side if kind == "pick" else 1 - side
         lineup, rival = (ours, theirs) if target == side else (theirs, ours)
-        gaps = [group for group in (ENGAGE, FRONTLINE, MAGIC, CARRY) if group.isdisjoint(lineup)]
+        gaps = tuple(i for i, group in enumerate(GROUPS) if group.isdisjoint(lineup))
+        if (target, gaps) not in starts:
+            starts[target, gaps] = {cid: values[target][cid] + .09 * sum(cid in GROUPS[i] for i in gaps)
+                                    for cid in pool}
+        start = starts[target, gaps]
+        partners = set().union(*(PARTNERS.get(ally, ()) for ally in lineup))
         need_peel = len(DIVE.intersection(rival)) >= 2
-        if demand:
+        ban = kind == "ban"
+        if ban and side not in ban_terms:
+            bans, games = histories[side]["bans"], histories[side]["games"] + 8
+            ban_terms[side] = {cid: (.45 * values[side][cid], bans.get(cid, 0) / games) for cid in pool}
+        if demand and (index, side, previous) not in demand_terms:
             base, link = demand.scores(index, side, previous)
+            demand_terms[index, side, previous] = {cid: .65 * (base.get(cid, 0.) + link.get(cid, 0.)) for cid in pool}
+        observed = demand_terms[index, side, previous] if demand else None
         adjustment = context(index, side, ours, theirs) if context else {}
         options = []
         for cid in pool:
             if cid in lineup or cid in rival:
                 continue
-            v = values[target][cid]
-            v += .09 * sum(cid in group for group in gaps)
+            v = start[cid]
             if need_peel and cid in PEEL:
                 v += .2
-            if any(frozenset((cid, ally)) in PAIRINGS for ally in lineup):
+            if cid in partners:
                 v += .28
-            if kind == "ban":
-                v -= .45 * values[side][cid]
-                v += histories[side]["bans"].get(cid, 0) / (histories[side]["games"] + 8)
+            if ban:
+                cost, used = ban_terms[side][cid]
+                v -= cost
+                v += used
             if demand:
-                v = .55 * v + .65 * (base.get(cid, 0.) + link.get(cid, 0.))
+                v = .55 * v + observed[cid]
             options.append((v + adjustment.get(cid, 0.), cid))
         options.sort(reverse=True)
         feasible = []

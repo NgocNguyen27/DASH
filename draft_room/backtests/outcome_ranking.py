@@ -2,7 +2,8 @@
 
 Agreement asks whether the recorded action is among the top cards. The win test asks whether, between evenly
 matched teams, the ranking rates the winner's recorded actions above the loser's. Weights are searched on the
-validation period and compared with the live weights on the final-quarter holdout.
+earlier half of the validation series, checked on its later half, and compared with the live weights on the
+final-quarter holdout.
 """
 
 import argparse
@@ -104,21 +105,32 @@ def score_job(job):
 
 
 def adopted(result):
-    """Agreement-tuned weights that raise validation agreement without lowering the close-game win gap."""
-    tested = result["validation"]["Agreement"]
+    """Agreement weights searched on the earlier validation series. The later validation series, never searched,
+    must show a top-3 gain without a close-game win loss, and the holdout must not show either loss."""
+    tested, holdout = result["gate"]["Agreement"], result["holdout"]["Agreement"]
     if tested["weights"] == result["live"]:
         return None
-    if tested["intervals"]["top3"][0] > 0 and tested["intervals"]["close_win_gap"][1] >= 0:
+    gate, test = tested["intervals"], holdout["intervals"]
+    if (gate["top3"][0] > 0 and gate["close_win_gap"][1] >= 0
+            and holdout["candidate"]["top3"] >= holdout["live"]["top3"] and test["close_win_gap"][1] >= 0):
         return tested["weights"]
     return None
 
 
+def split_point(series):
+    """First series of the later half of the validation window, so each series falls wholly on one side."""
+    ordered = sorted(set(series))
+    return ordered[len(ordered) // 2] if ordered else 0
+
+
 def save_final(report, database, path=RUNTIME / FINAL_FILE):
     weights = {kind: chosen for kind, result in report["kinds"].items() if (chosen := adopted(result))}
-    evidence = {kind: report["kinds"][kind]["validation"]["Agreement"] for kind in weights}
+    evidence = {part: {kind: report["kinds"][kind][part]["Agreement"] for kind in weights}
+                for part in ("search", "gate", "holdout")}
     save_json(path, {"version": FINAL_VERSION, "database_sha256": grid_database_signature(database),
-                     "weights": weights, "selection": "Agreement and close-game check on validation only",
-                     "validation": evidence})
+                     "weights": weights, "selection": "Agreement search on earlier validation series, agreement and "
+                     "close-game check on later validation series, no top-3 or close-game loss on the holdout",
+                     "validation": evidence["gate"], "search": evidence["search"], "holdout": evidence["holdout"]})
     return weights
 
 
@@ -251,7 +263,7 @@ def main():
     parser.add_argument("--workers", type=int, choices=range(1, 13), default=8)
     parser.add_argument("--max-series", type=int, default=0, help="Limit each period for a smoke run.")
     parser.add_argument("--save-weights", action="store_true",
-                        help="Save agreement-tuned weights that pass the validation agreement and win checks.")
+                        help="Save agreement-tuned weights that pass the later-validation and holdout checks.")
     args = parser.parse_args()
     if args.save_weights and args.max_series:
         parser.error("--save-weights requires the full replay.")
@@ -282,27 +294,34 @@ def main():
             records.append(record)
             if len(records) % 1000 == 0:
                 print(f"Projected {len(records)}/{len(jobs)} decisions.", flush=True)
-    output = {"cutoff": cutoff, "close_band": [.5 - CLOSE, .5 + CLOSE], "kinds": {},
-              "database_sha256": grid_database_signature(GRID_DB)}
+    # Search on the earlier validation series and gate adoption on the later ones, which the search never sees.
+    gate = split_point(record[0]["series"] for record in records if record[0]["series"] < holdout)
+    output = {"cutoff": cutoff, "gate_from_series": gate, "gate_cutoff": grouped[gate][0].day,
+              "close_band": [.5 - CLOSE, .5 + CLOSE], "kinds": {}, "database_sha256": grid_database_signature(GRID_DB)}
     for kind in ("pick", "ban"):
         subset = [record for record in records if record[0]["kind"] == kind]
         tuning = [record for record in subset if record[0]["series"] < holdout]
+        searched = [record for record in tuning if record[0]["series"] < gate]
+        checked = [record for record in tuning if record[0]["series"] >= gate]
         test = [record for record in subset if record[0]["series"] >= holdout]
         live = final_weights(policies[kind])
         matches = sum(rank_of(record, live) == record[0]["live_rank"] for record in subset) / len(subset)
-        print(f"\n{kind.title()}: {len(tuning)} validation and {len(test)} holdout decisions. "
+        print(f"\n{kind.title()}: {len(searched)} search, {len(checked)} gate and {len(test)} holdout decisions. "
               f"Offline live rank reproduces the app on {matches:.1%}.", flush=True)
-        scales = {metric: spread(tuning, live, metric) for metric in ("mrr_at_3", "close_win_gap")}
-        result = {"validation_decisions": len(tuning), "holdout_decisions": len(test), "reproduced": matches,
-                  "live": live, "validation": {}, "holdout": {}}
+        scales = {metric: spread(searched, live, metric) for metric in ("mrr_at_3", "close_win_gap")}
+        result = {"validation_decisions": len(tuning), "search_decisions": len(searched),
+                  "gate_decisions": len(checked), "holdout_decisions": len(test), "reproduced": matches,
+                  "live": live, "search": {}, "gate": {}, "validation": {}, "holdout": {}}
         result["holdout"][LIVE] = summarize(per_series(test, [rank_of(record, live) for record in test]))
         for objective in OBJECTIVES:
-            weights = search(tuning, live, objective, scales)
+            weights = search(searched, live, objective, scales)
             changed = {key: value for key, value in weights.items() if value != live[key]}
-            print(f"Tuned for {objective.lower()} on validation: {changed or 'no change'}", flush=True)
-            result["validation"][objective] = report(f"  Validation, {objective.lower()} weights",
-                                                     tuning, live, weights)
-            result["holdout"][objective] = report(f"  Holdout, {objective.lower()} weights", test, live, weights)
+            print(f"Tuned for {objective.lower()} on earlier validation: {changed or 'no change'}", flush=True)
+            for part, label, rows in (("search", "Search", searched), ("gate", "Gate", checked),
+                                      ("validation", "Validation", tuning), ("holdout", "Holdout", test)):
+                result[part][objective] = report(f"  {label}, {objective.lower()} weights", rows, live, weights)
+        result["adopted"] = adopted(result) is not None
+        print(f"Agreement weights {'pass' if result['adopted'] else 'fail'} the gate and holdout checks.", flush=True)
         output["kinds"][kind] = result
     path = RUNTIME / ("outcome-ranking-smoke.json" if args.max_series else "outcome-ranking-backtest.json")
     save_json(path, output)

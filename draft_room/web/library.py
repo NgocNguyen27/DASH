@@ -72,10 +72,15 @@ class Library:
                     created TEXT NOT NULL,
                     updated TEXT NOT NULL,
                     revision INTEGER NOT NULL DEFAULT 0,
-                    state TEXT NOT NULL
+                    state TEXT NOT NULL,
+                    deleted TEXT
                 );
                 CREATE INDEX IF NOT EXISTS series_by_user ON series(username, updated DESC);
             """)
+            # Libraries created before soft delete lack the column.
+            if "deleted" not in {row["name"] for row in conn.execute("PRAGMA table_info(series)")}:
+                conn.execute("ALTER TABLE series ADD COLUMN deleted TEXT")
+                conn.commit()
 
     def connect(self):
         conn = sqlite3.connect(self.path)
@@ -130,8 +135,8 @@ class Library:
 
     def list(self, owner):
         with closing(self.connect()) as conn:
-            rows = conn.execute("SELECT * FROM series WHERE username = ? ORDER BY updated DESC, rowid DESC",
-                                (owner,)).fetchall()
+            rows = conn.execute("SELECT * FROM series WHERE username = ? AND deleted IS NULL "
+                                "ORDER BY updated DESC, rowid DESC", (owner,)).fetchall()
         return [series_summary(row) for row in rows]
 
     def create(self, owner, state):
@@ -144,7 +149,7 @@ class Library:
 
     def load(self, owner, key):
         with closing(self.connect()) as conn:
-            row = conn.execute("SELECT state, revision FROM series WHERE id = ? AND username = ?",
+            row = conn.execute("SELECT state, revision FROM series WHERE id = ? AND username = ? AND deleted IS NULL",
                                (key, owner)).fetchone()
         if row is None:
             raise LibraryError(404, "Series not found.")
@@ -154,8 +159,16 @@ class Library:
         with closing(self.connect()) as conn, conn:
             cursor = conn.execute("""
                 UPDATE series SET state = ?, updated = ?, revision = revision + 1
-                WHERE id = ? AND username = ? AND revision = ?
+                WHERE id = ? AND username = ? AND revision = ? AND deleted IS NULL
             """, (json.dumps(state), timestamp(), key, owner, revision))
             if not cursor.rowcount:
                 raise LibraryError(409, "This series changed in another tab. Reopen it to see the latest draft.")
         return revision + 1
+
+    def delete(self, owner, key):
+        """Soft delete: the row stays in the database but leaves the owner's list and can no longer be opened."""
+        with closing(self.connect()) as conn, conn:
+            cursor = conn.execute("UPDATE series SET deleted = ? WHERE id = ? AND username = ? AND deleted IS NULL",
+                                  (timestamp(), key, owner))
+            if not cursor.rowcount:
+                raise LibraryError(404, "Series not found.")
