@@ -52,7 +52,7 @@ class HandlerErrorTests(unittest.TestCase):
         with patch("draft_room.web.server.traceback.print_exc") as logged:
             status, body = self.post("/api/draft", {"state": {}})
         self.assertEqual(status, 500)
-        self.assertEqual(body, {"error": "Draft Room hit an internal error. Try again."})
+        self.assertEqual(body, {"error": "LeDAR hit an internal error. Try again."})
         logged.assert_called_once()
 
     def test_superseded_analysis_is_marked_in_409_body(self):

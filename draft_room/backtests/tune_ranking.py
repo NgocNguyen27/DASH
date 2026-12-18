@@ -68,7 +68,7 @@ def make_job(index, state, actual, kind, home, enemy, scouting, model, catalog, 
                  catalog.name(row["id"]), row["stagePoints"], row["duoPoints"]) for row in rows]
 
     # Project each candidate once across all variants. Phase and duo weights
-    # enter both the shortlist and the final rank, as they do in Draft Room.
+    # enter both the shortlist and the final rank, as they do in LeDAR.
     shortlists, by_policy = {}, {}
     for name, policy in variants.items():
         weights = policy["scouting"]

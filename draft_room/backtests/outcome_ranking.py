@@ -329,7 +329,7 @@ def main():
     if args.save_weights:
         saved = save_final(output, GRID_DB)
         print(f"Saved final-rank weights for {', '.join(saved) or 'no action type'} to {RUNTIME / FINAL_FILE}. "
-              "Restart Draft Room to load them.")
+              "Restart LeDAR to load them.")
 
 
 if __name__ == "__main__":

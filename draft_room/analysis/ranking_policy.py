@@ -1,4 +1,4 @@
-"""Shared ban and pick ranking weights for Draft Room and its replay."""
+"""Shared ban and pick ranking weights for LeDAR and its replay."""
 
 import json
 

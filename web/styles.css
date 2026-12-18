@@ -533,6 +533,7 @@ dialog[open] {
 }
 .account-icon { display: block; width: 72px; height: 72px; margin-bottom: 20px; filter: drop-shadow(0 6px 20px #3ebcff52); }
 .account-intro h1 { font-size: clamp(2.8rem, 6vw, 5.2rem); }
+.account-subtitle { margin: 6px 0 0; color: var(--blue); font-size: clamp(.8rem, 1.4vw, .95rem); font-weight: 650; letter-spacing: .14em; text-transform: uppercase; }
 .account-tagline { max-width: 33ch; margin: 14px 0 0; color: var(--sub); font-size: clamp(.95rem, 2vw, 1.2rem); line-height: 1.6; }
 .account-draft-track { display: flex; width: min(100%, 240px); gap: 6px; margin-top: 24px; }
 .account-draft-track span { flex: 1; height: 3px; background: var(--blue); border-radius: 999px; opacity: .65; }

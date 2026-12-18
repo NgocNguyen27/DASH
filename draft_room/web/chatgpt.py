@@ -23,7 +23,7 @@ RESOURCE = "https://api.openai.com/v1"
 DYNAMIC_CLIENT = "dynamic_agent_client"
 PLAN_SCOPE = "chatgpt.tokens.use.direct"
 SCOPE = f"openid profile email offline_access resource.invoke {PLAN_SCOPE}"
-APP_NAME = "Draft Room"
+APP_NAME = "LeDAR"
 DEFAULT_API_MODEL = "gpt-5-mini"
 
 

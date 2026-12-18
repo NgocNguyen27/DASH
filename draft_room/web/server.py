@@ -1,4 +1,4 @@
-"""Run the local Draft Room web app with python app.py."""
+"""Run the local LeDAR web app with python app.py."""
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
@@ -346,7 +346,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json(503, {"error": "A local data source is unavailable. Try reopening the app."})
         except Exception:
             traceback.print_exc()
-            self.json(500, {"error": "Draft Room hit an internal error. Try again."})
+            self.json(500, {"error": "LeDAR hit an internal error. Try again."})
 
     do_GET = handle_request
     do_POST = handle_request
@@ -364,7 +364,7 @@ def main():
     with pool as executor, ThreadingHTTPServer(("127.0.0.1", args.port), Handler) as server:
         origin = f"http://127.0.0.1:{server.server_port}"
         server.app = App(origin, args.offline, analysis_executor=executor)
-        print(f"Draft Room listening at {origin}", flush=True)
+        print(f"LeDAR listening at {origin}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

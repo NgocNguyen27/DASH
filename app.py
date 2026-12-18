@@ -1,4 +1,4 @@
-"""Run the local Draft Room web app."""
+"""Run the local LeDAR web app."""
 
 from draft_room.web.server import main
 

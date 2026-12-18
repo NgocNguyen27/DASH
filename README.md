@@ -1,6 +1,10 @@
-# Draft Room
+# LeDAR
+
+**Draft & Analytics Room for League of Legends**
 
 A local League of Legends tournament draft workspace for pre-match rehearsal. Configure the matchup, record picks and bans, and get suggestions based on draft legality, team history, and composition.
+
+LeDAR is an unofficial fan project and is not endorsed by Riot Games. See [Legal](#legal).
 
 ## Run in PyCharm
 
@@ -13,7 +17,7 @@ python app.py
 
 Open [http://127.0.0.1:8765](http://127.0.0.1:8765). Keep the Python process running. Use `python app.py --port 8766` for a port conflict. Use the printed IP address for the application and its OAuth callback.
 
-Draft Room can score both teams concurrently when projected draft outcomes affect both rankings. Use `python app.py --analysis-workers 1` to score serially.
+LeDAR can score both teams concurrently when projected draft outcomes affect both rankings. Use `python app.py --analysis-workers 1` to score serially.
 
 The app fetches Riot's Data Dragon catalog and uses Riot's CDN for champion icons. If Riot is unreachable, it uses its on-device cache or an offline roster with initials.
 
@@ -34,7 +38,7 @@ Accounts and series are stored on this machine in `.draft-room/series.sqlite3`. 
 2. In **Match settings**, set both teams, your Game 1 map side, first draft pick, and best-of format. Select your event's **Tournament patch** before the first ban. LCS presets cover 26.1 through 26.23 and apply the patch roster plus known release-patch restrictions. Add any organizer restrictions under **Event-disabled champions**. The patch applies to the entire series.
 3. Click a recommendation on the active team's panel or use the center champion pool to record a pick or ban. **Why?** opens the explanation. Filter the pool by role, composition trait, or availability. **Undo** reverses the last current-game action.
 4. Your team is always on the left, with the **Draft assistant** and composition checklist below it. The opponent is on the right, with predictions from the same ranking logic. The center score follows the team order. When the other team acts first, the shortlist assumes its projected moves.
-5. After all 20 slots, select **Record result**. Full Fearless carries forward picks made by both teams. Ordinary bans expire. With **LCS 2026 · Right of Choice**, the previous loser selects map side or draft position and the previous winner chooses the remaining setting. Draft Room records the two choices in sequence. To start another match, return to **My series** and choose **New series**.
+5. After all 20 slots, select **Record result**. Full Fearless carries forward picks made by both teams. Ordinary bans expire. With **LCS 2026 · Right of Choice**, the previous loser selects map side or draft position and the previous winner chooses the remaining setting. LeDAR records the two choices in sequence. To start another match, return to **My series** and choose **New series**.
 
 The 6/6/4/4 pro snake sequence follows first draft position independently of map side. The LCS ruleset starts with manual Game 1 settings because Game 1 rights depend on the event stage. The patch presets block Shyvana on her 26.6 rework patch and Locke through his 26.13 release patch. Pick the competitive patch announced for your event. [LCS rulebook §§2.6–2.7](https://static.wikia.nocookie.net/lolesports_gamepedia_en/images/2/22/LCS_2026_Rulebook.pdf/revision/latest?cb=20260113065351#page=12) · [Riot Data Dragon](https://developer.riotgames.com/docs/lol#data-dragon) · [Patch 26.6](https://www.leagueoflegends.com/en-us/news/game-updates/league-of-legends-patch-26-6-notes/) · [Patch 26.13](https://www.leagueoflegends.com/en-us/news/game-updates/league-of-legends-patch-26-13-notes/)
 
@@ -261,7 +265,7 @@ Open **Why?** on any suggestion to see its current-game Draft Edge swing, the si
 
 GRID scouting compares the champion's archive-wide record with the relevant team's record and team baseline. All rates show wins and sample sizes. It compares allied pair results, looks for opponent pairs a ban can disrupt, and displays how often an available partner was drafted with and without the targeted champion. These are historical associations across several patches and leagues. For opposing picks it uses game outcomes against one another and, where supported, same-role earned-gold differences near minute 15. Gold is read within 20 seconds of minute 15. Top, Mid and Bot roles are inferred only when a champion has the same role in every valid assignment of its recorded lineup. Matchups with fewer than five observed gold samples carry zero lane weight. Gold also reflects ganks and team play.
 
-Picked champions highlight their projected lane and show credible flex lanes in muted text. Draft Room reruns one-champion-per-role assignments after each pick or undo. A lock means the remaining credible assignments agree. GRID lane preferences use inferred player roles with team and patch evidence when available. The top three picks rank on their usual-lane assignments. If existing picks cannot fill distinct roles, the app prioritizes legal picks that improve coverage and flags the unresolved roles. Credible flex notes appear as context on those cards and in **Why?**. A distinct situational flex can appear on the optional fourth card.
+Picked champions highlight their projected lane and show credible flex lanes in muted text. LeDAR reruns one-champion-per-role assignments after each pick or undo. A lock means the remaining credible assignments agree. GRID lane preferences use inferred player roles with team and patch evidence when available. The top three picks rank on their usual-lane assignments. If existing picks cannot fill distinct roles, the app prioritizes legal picks that improve coverage and flags the unresolved roles. Credible flex notes appear as context on those cards and in **Why?**. A distinct situational flex can appear on the optional fourth card.
 
 Set **Planned pick to protect** in Match settings to give supported counter bans a ranking bonus. The ranker can also surface threats to locked lanes, bans that shrink a repeatedly played opponent role pool, and picks that open a flex away from a revealed counter. Composition evidence recognizes poke, dive, peel, protecting a hypercarry, and side-lane pressure. These are champion-kit heuristics.
 
@@ -271,7 +275,7 @@ Build the local lane and jungle proximity evidence after importing GRID.
 python -m draft_room.grid.lane_scouting ..\stl-hackathon-2026-grid-starter --sample-series 60
 ```
 
-The builder resolves roles from historical rosters and samples positions between minutes 4 and 9. Low jungle proximity means the allied jungler was within 2,000 map units in at most 20% of the usable snapshots. The app shows early gold in those samples. The statistic measures proximity and gold, with contributions from roamers, lane swaps, and enemy pressure still possible. The pick ranking keeps the low-jungle-attention adjustment. Flexible roles and other strategy signals appear as context in **Why?**. Bans use the earlier tuned ban policy and duo-denial weights. Restart Draft Room to load the generated local evidence.
+The builder resolves roles from historical rosters and samples positions between minutes 4 and 9. Low jungle proximity means the allied jungler was within 2,000 map units in at most 20% of the usable snapshots. The app shows early gold in those samples. The statistic measures proximity and gold, with contributions from roamers, lane swaps, and enemy pressure still possible. The pick ranking keeps the low-jungle-attention adjustment. Flexible roles and other strategy signals appear as context in **Why?**. Bans use the earlier tuned ban policy and duo-denial weights. Restart LeDAR to load the generated local evidence.
 
 Under Full Fearless, picking a champion makes it unavailable to both teams in every later game of the current series. The strategy compares the projected future availability of champions for each option with their recorded pick usage on both teams and configured allied comfort. The adjustment weights the remaining games by how many are expected to be played under even game odds. An ordinary in-game ban still expires. Later game outcomes and full future drafts are outside this estimate. Each card sums this up in one **Fearless effect** line after the win rate, such as "Later games: denies Azir, keeps Jinx open for us". **Why?** lists the projection for each champion.
 
@@ -297,7 +301,7 @@ This replay scores the whole final rank two ways on every recorded pick and ban 
 
 On 4,210 holdout picks, agreement-tuned weights raised top-three agreement from 17.91% to 19.31% (95% interval +0.67 to +2.12 points). These weights halve the open-role fit and Pairings weights and raise the strategy weight to 1.5. The close-game win gap moved from +0.008 to +0.011 (−0.006 to +0.014). Weights tuned for the win gap improved it on validation but not on the holdout, where they lowered top-three agreement by 1.66 points. The combined weights changed holdout agreement by +0.62 points and the close-game gap by +0.005, and both intervals included zero. No ban weights changed either measure on the holdout. Between evenly matched teams, the ranking does not yet rate winners' drafts measurably above losers'. The 412 holdout games limit the size of effect this test can detect.
 
-Draft Room uses the agreement-tuned pick weights for the final pick rank. The live ban weights are unchanged. `--save-weights` saves the agreement-tuned weights for an action type only if the validation interval for top-three agreement is above zero and the interval for the close-game win gap reaches zero or higher. The weights go in the ignored `.draft-room/grid-final-rank-weights.json`, tied to the imported database. They change only the order within the shortlist, as in the replay. Restart Draft Room after saving.
+LeDAR uses the agreement-tuned pick weights for the final pick rank. The live ban weights are unchanged. `--save-weights` saves the agreement-tuned weights for an action type only if the validation interval for top-three agreement is above zero and the interval for the close-game win gap reaches zero or higher. The weights go in the ignored `.draft-room/grid-final-rank-weights.json`, tied to the imported database. They change only the order within the shortlist, as in the replay. Restart LeDAR after saving.
 
 ```powershell
 python -m draft_room.backtests.outcome_ranking ..\stl-hackathon-2026-grid-starter --save-weights
@@ -336,7 +340,7 @@ The reference games look for the exact five champions and drafts with one same-r
 
 The GRID evidence compares what happened in our composition's wins and losses and scouts what worked for the opponent's composition. It uses first dragon, bot-lane kills and jungle kill credit before 12:00, kills near standing enemy outer turrets before 12:00, and top/jungle and bot/support gold around 15:00. Counts use games with telemetry for that metric. The tower signal identifies possible dive situations from player and turret positions. Composition reads are available in demo mode and when similar GRID drafts are scarce.
 
-Build or refresh the macro evidence after importing GRID. Restart Draft Room to load the result.
+Build or refresh the macro evidence after importing GRID. Restart LeDAR to load the result.
 
 ```powershell
 python -m draft_room.grid.macro_scouting ..\stl-hackathon-2026-grid-starter
@@ -360,7 +364,7 @@ The aggregate results are written to `.draft-room/recommendation-backtest.json`.
 
 ### Role-specific duos
 
-GRID duo counts use drafts where the Bot and Support or Mid and Jungle could each be inferred consistently from the five champions. Pick rate uses those role-resolved team drafts as the denominator. Win rate uses the games played with the duo. Draft Room weighs outcomes with the partner relative to each champion's results with other partners, downweights sparse samples, and weighs Bot–Support more heavily than Mid–Jungle.
+GRID duo counts use drafts where the Bot and Support or Mid and Jungle could each be inferred consistently from the five champions. Pick rate uses those role-resolved team drafts as the denominator. Win rate uses the games played with the duo. LeDAR weighs outcomes with the partner relative to each champion's results with other partners, downweights sparse samples, and weighs Bot–Support more heavily than Mid–Jungle.
 
 When a strong duo is available, recommendations can name specific picks in the same phase. A pick that would expose a heavily used partner to second bans carries a timing penalty when a supported backup is missing. An opponent that has already shown one member of a strong duo can make the remaining partner a second-phase ban target. The duo adjustments affect recommendation ranking. Their separate held-out replay is described below.
 
@@ -371,7 +375,7 @@ python -m draft_room.backtests.tune_ranking ..\stl-hackathon-2026-grid-starter -
 python -m draft_room.backtests.tune_ranking ..\stl-hackathon-2026-grid-starter --audit-weights
 ```
 
-The tuner chooses a separate profile for bans and picks by reciprocal rank within the top three, using the middle validation period. The profiles are frozen before replaying the final quarter of series. The audit holds the tuned draft and role/priority weights fixed while removing scouting and Fearless signals. All reports and weights stay in the ignored `.draft-room` directory. Restart Draft Room after saving the new weights. Weight files are tied to the local import.
+The tuner chooses a separate profile for bans and picks by reciprocal rank within the top three, using the middle validation period. The profiles are frozen before replaying the final quarter of series. The audit holds the tuned draft and role/priority weights fixed while removing scouting and Fearless signals. All reports and weights stay in the ignored `.draft-room` directory. Restart LeDAR after saving the new weights. Weight files are tied to the local import.
 
 The tuned ranker matched the recorded action in its top three on 11.68% of 728 held-out decisions, up from 8.65%. Pick agreement rose from 9.07% to 13.46% (95% interval for the change +0.27 to +8.79 percentage points). Ban agreement rose from 8.24% to 9.89% (interval −1.65 to +4.67). Role fit and recent GRID pick priorities accounted for most of the improvement. With those kept and the extra scouting and Fearless adjustments removed, agreement was 9.34% for bans and 13.74% for picks. Every interval for the added signals included or touched zero. Both validation-selected profiles are saved, with zero-weight evidence still available for review. The archive observes wins only for drafts that were played.
 
@@ -421,7 +425,7 @@ python -m draft_room.backtests.draft_strategy ..\stl-hackathon-2026-grid-starter
 
 The draft board currently operates locally. The following connection instructions apply when the chat interface is enabled.
 
-Open **AI settings** in Draft Room. To use your own key, paste it in **OpenAI API key**, optionally enter a model ID, and click **Use API key**. The default model is GPT-5 mini. The app checks the key when you send a strategy question and reports API errors alongside the local answer. API usage is billed separately to your OpenAI API project. The key lives in server memory for this browser session and is cleared when you disconnect or restart the app. Enter the key only in the local AI settings field. [OpenAI API keys](https://platform.openai.com/api-keys) · [API billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform)
+Open **AI settings** in LeDAR. To use your own key, paste it in **OpenAI API key**, optionally enter a model ID, and click **Use API key**. The default model is GPT-5 mini. The app checks the key when you send a strategy question and reports API errors alongside the local answer. API usage is billed separately to your OpenAI API project. The key lives in server memory for this browser session and is cleared when you disconnect or restart the app. Enter the key only in the local AI settings field. [OpenAI API keys](https://platform.openai.com/api-keys) · [API billing](https://help.openai.com/en/articles/9039756-managing-billing-for-chatgpt-and-the-api-platform)
 
 For ChatGPT plan usage, select **Continue with ChatGPT** from the same dialog, sign in through OpenAI, and grant plan usage if available on your account. The app uses OpenAI's loopback flow for local apps. Either connection can be turned off for typed strategy questions while keeping the full draft and local analysis available.
 
@@ -445,8 +449,16 @@ Scouting uses up to 36 recent games per team and prefers the configured map side
 
 ## Assets and verification
 
-Team logos are referenced from the [LoL Esports 2025 handbook](https://lolesports.com/en-US/season/113470241010388072/handbook), [2026 handbook](https://lolesports.com/en-US/season/115547545029543948/handbook), and team profiles. The Zeu5 logo is referenced from the [LCS promotion page on PEM.LOL](https://pem.lol/lcs/2027/promotion). Team logos belong to their respective owners. Draft Room shows initials when a logo is unavailable.
+Team logos are referenced from the [LoL Esports 2025 handbook](https://lolesports.com/en-US/season/113470241010388072/handbook), [2026 handbook](https://lolesports.com/en-US/season/115547545029543948/handbook), and team profiles. The Zeu5 logo is referenced from the [LCS promotion page on PEM.LOL](https://pem.lol/lcs/2027/promotion). Team logos belong to their respective owners. LeDAR shows initials when a logo is unavailable.
 
 Official square champion icons are served from Riot's Data Dragon endpoint. The five role icons in `web/roles` are the Gold position icons from Riot's developer asset pack. The app includes Riot's non-endorsement notice and works independently of the game client. Follow Riot's registration and audit process before public rollout and check asset permission for submission footage. [Riot policies](https://developer.riotgames.com/policies/general) · [Data Dragon](https://developer.riotgames.com/docs/lol#data-dragon) · [Role icon pack](https://static.developer.riotgames.com/docs/lol/ranked-positions.zip)
 
 Run the workflow tests with `python -m unittest -v` and the JavaScript syntax check with `node --check web/app.mjs`. See [HACKATHON.md](HACKATHON.md) for Devpost submission requirements.
+
+## Legal
+
+LeDAR isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc.
+
+LeDAR was created under Riot Games' "Legal Jibber Jabber" policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project.
+
+Team names and logos belong to their respective organizations. Match data comes from GRID and is not included in this repository.
