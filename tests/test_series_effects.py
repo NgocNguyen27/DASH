@@ -90,8 +90,10 @@ class SeriesEffectTest(unittest.TestCase):
         self.assertLess(labels.index("Win rate"), labels.index("Later pick effect"))
         self.assertLess(labels.index("Later pick effect"), labels.index("Fearless effect"))
         text = next(entry["text"] for entry in card if entry["label"] == "Fearless effect")
-        self.assertIn("denies Azir and Orianna", text)
-        self.assertIn("keeps Jinx open for us", text)
+        # Team names keep the text right on either side's cards.
+        team, opponent = self.config["team"], self.config["opponent"]
+        self.assertIn(f"takes Azir and Orianna away from {opponent}", text)
+        self.assertIn(f"keeps Jinx open for {team}", text)
         effect = next(entry for entry in card if entry["label"] == "Later pick effect")
         self.assertEqual(effect["text"], "Could deny Ahri (+400 Mid gold, 9 games) in this game. "
                                          "Exposed to Syndra (20/30 wins head-to-head).")

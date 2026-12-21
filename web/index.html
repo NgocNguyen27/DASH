@@ -219,8 +219,21 @@
       <button type="button" class="button ghost close-dialog" aria-label="Close recommendation">×</button>
     </div>
     <div class="why-layout">
-      <div id="recommendationTabs" role="tablist" aria-orientation="vertical" aria-label="Recommendation evidence"></div>
+      <div id="recommendationTabs" class="plan-tabs" role="tablist" aria-label="Recommendation evidence"></div>
       <div id="recommendationEvidence"></div>
+    </div>
+  </dialog>
+  <dialog id="opinionDialog" aria-labelledby="opinionTitle" aria-describedby="opinionSubtitle">
+    <div class="dialog-head why-head">
+      <div id="opinionPortrait" class="rec-portrait" aria-hidden="true"></div>
+      <div class="why-heading"><h2 id="opinionTitle"></h2><p id="opinionSubtitle"></p></div>
+      <button type="button" class="button ghost close-dialog" aria-label="Close engine read">×</button>
+    </div>
+    <div id="opinionBody" class="opinion-body" aria-live="polite"></div>
+    <div class="dialog-foot opinion-foot">
+      <button type="button" class="button ghost" id="opinionBack" hidden></button>
+      <span class="opinion-hint">Shift-click a champion to record it without this check.</span>
+      <button type="button" class="button accent" id="opinionLock"></button>
     </div>
   </dialog>
   <dialog id="settingsDialog" aria-labelledby="settingsTitle">

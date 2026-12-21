@@ -461,49 +461,12 @@ dialog[open] {
 .why-head .rec-portrait { flex: none; width: 52px; height: 52px; border-radius: 14px; }
 .why-heading { flex: 1; min-width: 0; }
 #recommendationSubtitle { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.why-layout {
-  display: grid;
-  grid-template-columns: 158px minmax(0, 1fr);
-  grid-template-rows: minmax(0, 1fr);
-  gap: 14px;
-  flex: 1;
-  min-height: 0;
-  border-top: 1px solid var(--stroke);
-  padding-top: 12px;
-}
-#recommendationTabs {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-height: 0;
-  overflow: auto;
-  padding: 4px 9px 4px 4px;
-  border-right: 1px solid var(--stroke);
-}
-#recommendationTabs button {
-  padding: 8px 9px;
-  text-align: left;
-  line-height: 1.25;
-  font-size: .82rem;
-  font-weight: 650;
-  color: var(--sub);
-  border: 1px solid transparent;
-  background: transparent;
-  border-radius: 10px;
-  overflow-wrap: anywhere;
-}
-#recommendationTabs button:hover { background: var(--raised); color: var(--text); }
-#recommendationTabs button[aria-selected=true] {
-  color: var(--mint);
-  background: #163341;
-  border-color: #366774;
-}
+/* The Why? dialog uses the same top tabs as the game plan. */
+.why-layout { display: flex; flex-direction: column; flex: 1; min-height: 0; }
+#recommendationTabs { flex: none; margin-bottom: 10px; }
 #recommendationEvidence { overflow-wrap: anywhere; }
 @media (max-width: 560px) {
   dialog[open] { padding: 12px; }
-  .why-layout { grid-template-columns: minmax(84px, 29%) minmax(0, 1fr); gap: 7px; }
-  #recommendationTabs { padding-right: 5px; }
-  #recommendationTabs button { padding: 8px 5px; font-size: .74rem; }
   .why-head .rec-portrait { width: 42px; height: 42px; }
 }
 
@@ -1610,3 +1573,105 @@ body { caret-color: transparent; }
   .plan-export .close-dialog { grid-column: 3; grid-row: 1; justify-self: end; }
   .early-sides { grid-template-columns: minmax(0, 1fr); }
 }
+
+/* Engine read on a champion clicked in the pool. */
+#opinionDialog[open] { width: min(700px, calc(100% - 24px)); height: auto; max-height: min(800px, calc(100dvh - 24px)); }
+#opinionSubtitle { line-height: 1.4; }
+#opinionSubtitle .role-icon { width: 15px; height: 15px; margin-right: 3px; vertical-align: -3px; }
+.opinion-body {
+  flex: 1 1 auto; min-height: 0; overflow: auto; scrollbar-gutter: stable; overscroll-behavior: contain;
+  display: grid; align-content: start; gap: 14px; padding: 4px 8px 4px 4px;
+}
+.opinion-verdict {
+  --tone: var(--gold);
+  padding: 12px 14px; border: 1px solid color-mix(in srgb, var(--tone) 40%, transparent);
+  border-left: 4px solid var(--tone); border-radius: 15px;
+  background: linear-gradient(120deg, color-mix(in srgb, var(--tone) 13%, transparent), transparent 70%), #151f2dbd;
+}
+.opinion-verdict[data-tone=good] { --tone: var(--mint); }
+.opinion-verdict[data-tone=poor] { --tone: #f3a86f; }
+.opinion-verdict[data-tone=bad] { --tone: var(--red); }
+.opinion-badge { color: var(--tone); font: 750 .74rem Geist, system-ui, sans-serif; letter-spacing: .09em; text-transform: uppercase; }
+.opinion-verdict p { margin-top: 4px; color: var(--text); font-size: .92rem; }
+.opinion-verdict .opinion-facts { color: var(--sub); font-size: .79rem; font-variant-numeric: tabular-nums; }
+.opinion-columns { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.opinion-section h3 { margin-bottom: 7px; color: var(--sub); font-size: .72rem; letter-spacing: .08em; text-transform: uppercase; }
+.opinion-section[data-tone=good] h3 { color: var(--mint); }
+.opinion-section[data-tone=risk] h3 { color: var(--gold); }
+.opinion-list, .opinion-matchups { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
+.opinion-list li, .opinion-matchups li, .opinion-alt {
+  border: 1px solid #a5b9ce36; border-radius: 12px; background: linear-gradient(145deg, #becfdf0b, transparent 76%), #151f2dbd;
+}
+.opinion-list li { padding: 8px 10px; }
+.opinion-list strong { font-size: .8rem; }
+.opinion-list p, .opinion-matchups p { margin-top: 2px; color: var(--sub); font-size: .79rem; line-height: 1.35; }
+.opinion-section[data-tone=good] .opinion-list li { border-left: 3px solid #70efda8c; }
+.opinion-section[data-tone=risk] .opinion-list li { border-left: 3px solid #ffd4858c; }
+.opinion-matchups li { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 7px 10px; }
+.opinion-matchups strong { display: flex; align-items: baseline; gap: 6px; font-size: .84rem; }
+.opinion-matchups small, .opinion-alt small { color: var(--quiet); font-size: .72rem; font-weight: 600; }
+.opinion-tone { padding: 3px 8px; border-radius: 999px; background: #ffffff10; color: var(--sub); font-size: .72rem; font-weight: 700; }
+.opinion-matchups li[data-tone=risk] .opinion-tone { background: #ff829f1f; color: var(--red); }
+.opinion-matchups li[data-tone=edge] .opinion-tone { background: #70efda1c; color: var(--mint); }
+.opinion-alternatives { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 6px; margin-bottom: 6px; }
+.opinion-alt { display: flex; align-items: center; gap: 9px; padding: 7px 10px; color: var(--text); text-align: left; }
+.opinion-alt:hover:enabled { border-color: #91e9ff; box-shadow: 0 0 12px #67ccff33; }
+.opinion-alt strong { display: flex; align-items: baseline; gap: 6px; font-size: .84rem; }
+.opinion-alt > span:last-child > span { display: block; color: var(--sub); font-size: .74rem; line-height: 1.3; }
+.opinion-foot { flex: none; margin-top: 10px; padding-top: 12px; border-top: 1px solid var(--stroke); }
+.opinion-hint { flex: 1; color: var(--quiet); font-size: .75rem; text-align: right; }
+.opinion-error { color: var(--red); font-size: .9rem; }
+.opinion-loading { display: grid; gap: 10px; padding: 4px 0; }
+.opinion-loading i {
+  display: block; height: 12px; border-radius: 6px;
+  background: linear-gradient(105deg,#23314b 24%,#394b70 50%,#23314b 76%); background-size: 220% 100%;
+}
+.opinion-loading i:first-child { height: 64px; border-radius: 15px; }
+.opinion-loading i:nth-child(2) { width: 82%; }
+.opinion-loading i:nth-child(3) { width: 64%; }
+.opinion-loading i:nth-child(4) { width: 74%; }
+@media (prefers-reduced-motion: no-preference) {
+  .opinion-loading i { animation: series-shimmer 1.2s ease-in-out infinite; }
+  .opinion-body > * { animation: arrive .22s ease-out backwards; }
+}
+@media (max-width: 560px) {
+  .opinion-columns { grid-template-columns: minmax(0, 1fr); }
+  .opinion-hint { display: none; }
+  .opinion-foot { justify-content: flex-end; }
+}
+/* The same read inside the Why? dialog, whose tab panel already scrolls. */
+.opinion-body.why-read { overflow: visible; padding: 0; gap: 12px; }
+.why-read > .sample + .opinion-verdict { margin-top: -4px; }
+.opinion-evidence { display: flex; justify-content: flex-end; }
+.opinion-evidence .button { color: var(--blue); }
+#recommendationEvidence .why-read h3 { margin-bottom: 7px; font-size: .72rem; }
+#recommendationEvidence .why-read ul { border: 0; border-radius: 0; background: none; }
+#recommendationEvidence .why-read li { display: block; padding: 8px 10px; font-size: inherit; }
+#recommendationEvidence .why-read li:hover { background: linear-gradient(145deg, #becfdf0b, transparent 76%), #151f2dbd; }
+#recommendationEvidence .why-read .opinion-matchups li { display: grid; padding: 7px 10px; }
+#recommendationEvidence .why-read .opinion-tone { color: var(--sub); }
+#recommendationEvidence .why-read li[data-tone=risk] .opinion-tone { color: var(--red); }
+#recommendationEvidence .why-read li[data-tone=edge] .opinion-tone { color: var(--mint); }
+#recommendationEvidence .why-read li p { margin-top: 2px; line-height: 1.35; }
+
+/* Recommendation cards carry the engine read: verdict, reasons and trade-offs. */
+.rec-verdict {
+  --tone: var(--gold);
+  display: inline-block; margin-bottom: 7px; padding: 2px 8px; border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--tone) 45%, transparent);
+  background: color-mix(in srgb, var(--tone) 12%, transparent); color: var(--tone);
+  font: 750 .64rem Geist, system-ui, sans-serif; letter-spacing: .08em; text-transform: uppercase;
+}
+.rec-verdict[data-tone=good] { --tone: var(--mint); }
+.rec-verdict[data-tone=poor] { --tone: #f3a86f; }
+.rec-verdict[data-tone=bad] { --tone: var(--red); }
+.rec-group { display: grid; gap: 4px; padding-left: 8px; border-left: 2px solid #70efda73; }
+.rec-group[data-tone=risk] { border-left-color: #ffd48580; }
+.rec-group + .rec-group, .rec-group + .rec-reason, .rec-clear + .rec-reason { margin-top: 8px; }
+.recommendation-detail .rec-group .rec-reason + .rec-reason { margin-top: 2px; }
+.rec-group-title { color: var(--mint); font-size: .62rem; font-weight: 750; letter-spacing: .08em; text-transform: uppercase; }
+.rec-group[data-tone=risk] .rec-group-title { color: var(--gold); }
+.rec-clear { margin-top: 8px; color: var(--quiet); }
+.rec-verdict-line { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; margin-bottom: 7px; }
+.rec-verdict-line .rec-verdict { margin-bottom: 0; }
+.rec-rank { color: var(--quiet); font-size: .7rem; font-weight: 650; font-variant-numeric: tabular-nums; }

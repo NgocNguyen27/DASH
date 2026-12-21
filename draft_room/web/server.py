@@ -19,9 +19,10 @@ from urllib.parse import urlsplit
 
 from draft_room.analysis.coach import analyze, is_explanation_question, local_answer, report
 from draft_room.analysis.match_model import MODEL_FILE, load_model
+from draft_room.analysis.opinion import evaluate_choice, recommendation_reads
 from draft_room.analysis.ranking_policy import FINAL_FILE, RANK_FILE, load_final_ranking, load_ranking, with_final
 from draft_room.domain.champions import Catalog, COMPOSITION_TRAITS, ROLES
-from draft_room.domain.state import chat_moves, default_state, transition, validate, view
+from draft_room.domain.state import chat_moves, default_state, next_move, transition, validate, view
 from draft_room.domain.tournament_patches import LCS_PATCHES
 from draft_room.grid.history import status
 from draft_room.grid.lane_scouting import LANE_FILE, load_roles
@@ -43,7 +44,8 @@ ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javasc
           "/series.mjs": ("series.mjs", "text/javascript"),
           "/styles.css": ("styles.css", "text/css"),
           **{f"/draft/{name}.mjs": (f"draft/{name}.mjs", "text/javascript")
-             for name in ("board", "coaching", "macro", "recommendations", "result", "rift", "settings", "shared", "tour")},
+             for name in ("board", "coaching", "macro", "opinion", "recommendations", "result", "rift", "settings", "shared",
+                          "tour")},
           **{f"/roles/{role.lower()}.png": (f"roles/{role.lower()}.png", "image/png") for role in ROLES}}
 
 
@@ -111,14 +113,14 @@ class App:
             except (OSError, ValueError, KeyError, IndexError) as error:
                 print(f"Data Dragon unavailable ({type(error).__name__}). Using the cached or fallback catalog.")
 
-    def full_state(self, state):
+    def role_data(self, state):
         roles = self.role_scouting or {}
         if state["config"].get("responses") and state["config"]["source"] == "grid" and self.responses:
             model = self.responses if state["config"].get("playerPools", True) else {**self.responses, "pools": {}}
             roles = {**roles, "responses": model}
-        analysis = analyze(state, self.catalog, self.grid_path, self.draft_model, self.scouting,
-                           self.rank_policies, roles, executor=self.analysis_executor,
-                           macro_scouting=self.macro_scouting)
+        return roles
+
+    def player_pools(self, state):
         pools = {}
         if state["config"]["source"] == "grid" and self.responses:
             for key in ("team", "opponent"):
@@ -128,8 +130,28 @@ class App:
                 pools[key] = [{**(labels[i] if i < len(labels) else {}), "counts": counts,
                                "records": champion_win_records(profiles[i]) if i < len(profiles) else {}}
                               for i, counts in enumerate(self.responses["pools"].get(name, []))]
+        return pools
+
+    def full_state(self, state):
+        roles = self.role_data(state)
+        analysis = analyze(state, self.catalog, self.grid_path, self.draft_model, self.scouting,
+                           self.rank_policies, roles, executor=self.analysis_executor,
+                           macro_scouting=self.macro_scouting)
+        pools = self.player_pools(state)
+        recommendation_reads(state, analysis, self.catalog, self.grid_path, self.scouting, roles, pools)
         return {**view(state, self.catalog), "analysis": analysis, "playerPools": pools,
                 "report": report(state, analysis, self.catalog)}
+
+    def opinion(self, state, champion):
+        """The engine's read on one champion for the open turn, from the acting team's side."""
+        if not isinstance(champion, str) or not champion:
+            raise ValueError("Choose a champion from the pool.")
+        pools = self.player_pools(state)
+        turn = next_move(state)
+        if turn and turn["side"] != state["config"]["side"]:
+            pools = {"team": pools.get("opponent", []), "opponent": pools.get("team", [])}
+        return {"opinion": evaluate_choice(state, champion, self.catalog, self.grid_path, self.draft_model,
+                                           self.scouting, self.rank_policies, self.role_data(state), pools)}
 
     def bootstrap(self, browser, *, setup_only=False):
         initial = default_state()
@@ -180,6 +202,8 @@ class App:
             raise LibraryError(409, "This series changed in another tab. Reopen it to see the latest draft.")
         if path == "/api/series/analysis":
             return self.series_analysis(owner, key, revision, state)
+        if path == "/api/series/opinion":
+            return self.opinion(state, data.get("champion"))
         op = data["operation"]
         if op["type"] == "new-series" or op.get("resetMatchup"):
             raise ValueError("Create a separate series from the series list.")
@@ -360,7 +384,8 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError("Choose a series to delete.")
                 app.library.delete(self.owner(account), key)
                 self.json(200, {"deleted": key})
-            elif target.path in ("/api/series/create", "/api/series/open", "/api/series/action", "/api/series/analysis"):
+            elif target.path in ("/api/series/create", "/api/series/open", "/api/series/action", "/api/series/analysis",
+                                 "/api/series/opinion"):
                 self.json(200, app.saved_series(target.path, data, self.owner(account), browser))
             elif target.path == "/auth/api-key":
                 self.owner(account)

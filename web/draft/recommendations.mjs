@@ -1,5 +1,6 @@
 import {rankingMode} from "./settings.mjs";
-import {$, canApply, champName, escapeHtml, portrait, roleIcon, signedPoints, ui} from "./shared.mjs";
+import {$, canApply, champName, escapeHtml, portrait, roleIcon, signedPoints, titleCase, ui} from "./shared.mjs";
+import {readMarkup} from "./opinion.mjs";
 
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 
@@ -73,6 +74,37 @@ function renderCardReasons(rows) {
     + escapeHtml(row.text) + (row.context ? ' <span class="rec-context">(context)</span>' : '') + '</span>').join("");
 }
 
+const VERDICT_TONES = {top: "good", good: "good", tradeoff: "mixed", playable: "mixed", weak: "poor", risky: "poor",
+  avoid: "bad", unknown: "mixed", flex: "mixed"};
+
+function cardReason(label, text, context = false) {
+  return '<span class="rec-reason"><strong>' + escapeHtml(label) + '</strong> ' + escapeHtml(text)
+    + (context ? ' <span class="rec-context">(context)</span>' : '') + '</span>';
+}
+
+// The card shows the same read as the Why? Overview, cut to fit: verdict, best reasons, every trade-off.
+function renderCardRead(row) {
+  const read = row.read;
+  if (!read) return renderCardReasons(row.cardReasons);
+  const group = (tone, title, items) => items.length ? '<div class="rec-group" data-tone="' + tone + '"><span class="rec-group-title">'
+    + title + '</span>' + items.map(item => cardReason(item.label, item.text)).join("") + '</div>' : "";
+  // Below the read: the win rate, the projected plan and line, and every context note the read did not list.
+  // "(context)" follows the engine's own flag: shown for information, with no weight in this option's rank.
+  const listed = new Set([...read.strengths, ...read.risks].map(item => item.text));
+  const extras = [...(row.cardReasons || [])].sort((a, b) => reasonWeight(a) - reasonWeight(b))
+    .filter(entry => (entry.context || entry.label === "Possible line" || entry.label === "Projected plan")
+      && entry.label !== "Win rate" && !listed.has(entry.text));
+  const win = (row.cardReasons || []).find(entry => entry.label === "Win rate");
+  const rank = read.rank && read.verdict.level !== "flex" ? '<span class="rec-rank">Engine rank #' + read.rank + '</span>' : "";
+  return '<div class="rec-verdict-line"><span class="rec-verdict" data-tone="' + (VERDICT_TONES[read.verdict.level] || "mixed")
+    + '" title="' + escapeHtml(read.verdict.text) + '">' + escapeHtml(read.verdict.label) + '</span>' + rank + '</div>'
+    + group("good", read.kind === "pick" ? "Why it works" : "Why ban it", read.strengths.slice(0, 3))
+    + group("risk", "Trade-offs", read.risks.slice(0, 3))
+    + (read.risks.length ? "" : '<span class="rec-reason rec-clear">No clear trade-off in the evidence.</span>')
+    + (win ? cardReason(win.label, win.text, win.context) : "")
+    + extras.map(entry => cardReason(entry.label, entry.text, entry.context)).join("");
+}
+
 function renderOptions(target, action, rows, opponent = false) {
   const host = $(target);
   const loading = host.querySelector(":scope > .recommendation-loading");
@@ -100,7 +132,7 @@ function renderOptions(target, action, rows, opponent = false) {
       + '<div class="rec-impact' + swingClass + '">' + impact + '</div>'
       + '<button type="button" class="rec-why" data-recommendation="' + index
       + '" aria-label="Why ' + escapeHtml((opponent ? "opponent " : "") + row.kind + ' ' + name) + '?" title="Why?">?</button></div>'
-      + '<div class="rec-summary" tabindex="0">' + renderCardReasons(row.cardReasons) + '</div>'
+      + '<div class="rec-summary" tabindex="0">' + renderCardRead(row) + '</div>'
       + '<div class="rec-detail-actions"><button type="button" class="button subtle" data-apply-recommendation="' + index
       + '" aria-label="' + escapeHtml(applyLabel) + '"' + (canApply(action, row.id) ? "" : " disabled") + '>'
       + (row.kind === "pick" ? "Pick " : "Ban ") + escapeHtml(name) + '</button></div></article>';
@@ -367,8 +399,9 @@ function renderEvidenceTabs(groups) {
     const index = [...tabs.children].indexOf(event.target);
     if (index < 0) return;
     const last = groups.length - 1;
-    const target = {ArrowUp: index === 0 ? last : index - 1,
-      ArrowDown: index === last ? 0 : index + 1, Home: 0, End: last}[event.key];
+    const previous = index === 0 ? last : index - 1, following = index === last ? 0 : index + 1;
+    const target = {ArrowLeft: previous, ArrowUp: previous, ArrowRight: following, ArrowDown: following,
+      Home: 0, End: last}[event.key];
     if (target == null) return;
     event.preventDefault();
     activate(target, true);
@@ -438,8 +471,14 @@ export function showRecommendation(index, opponent = false) {
       : "Simulated reply and follow-up. The search favors strong opposing answers. This is one possible line.") : "")
     + line("Recommendation points", row.rankScore);
   const draftDrivers = row.swingDrivers.map(item => ({...item, detail: "Change in this factor after projecting the rest of the draft."}));
-  const summary = '<div class="rec-dialog-summary"><p class="sample">' + escapeHtml(details) + '</p>'
-    + renderCardReasons(row.cardReasons) + '</div>';
+  const moves = list => list.map(m => titleCase(m.side) + " " + m.kind + " " + champName(m.id)).join(" → ");
+  const context = [details, row.projectedBefore?.length && "Assumes first · " + moves(row.projectedBefore)]
+    .filter(Boolean).map(text => '<p class="sample">' + escapeHtml(text) + '</p>').join("");
+  const possible = row.rotationText ? '<section class="opinion-section"><h3>Possible line</h3><p class="sample">'
+    + escapeHtml(row.rotationText) + '</p></section>' : "";
+  const summary = row.read
+    ? '<div class="opinion-body why-read">' + context + readMarkup(row.read, {alternatives: false}) + possible + '</div>'
+    : '<div class="rec-dialog-summary">' + context + renderCardReasons(row.cardReasons) + '</div>';
   const groups = [["Overview", summary]];
   if (!opponent && row.kind === "pick") groups.push(["Opponent response", responsePanel(row)]);
   const strategy = (advisory ? '<section class="advisory-evidence"><h3>Strategic considerations</h3>'

@@ -6,6 +6,7 @@ import {bindRecommendationTabs, renderRecommendationLoading, renderRecommendatio
 import {bindSettings} from "./draft/settings.mjs";
 import {bindResult, renderResult} from "./draft/result.mjs";
 import {bindTour} from "./draft/tour.mjs";
+import {bindOpinion, openOpinion, syncOpinion} from "./draft/opinion.mjs";
 import {bindSeries, renderSeriesGames} from "./series.mjs";
 
 const ACTION_TIMEOUT = 30_000, ANALYSIS_TIMEOUT = 90_000;
@@ -129,6 +130,7 @@ function render(previousCount = ui.result.state.actions.length) {
   renderPool();
   renderSeriesGames();
   renderResult();
+  syncOpinion();
   // Only animate committed turns. Busy renders, restored drafts and filters reuse the same board.
   if (count > previousCount) {
     for (let index = previousCount; index < count; index++) {
@@ -211,6 +213,7 @@ bindCoaching();
 bindRecommendationTabs();
 bindResult(operation);
 bindTour();
+bindOpinion(api, id => apply(id), showRecommendation);
 document.querySelectorAll(".close-dialog").forEach(button => button.addEventListener("click", ()=>button.closest("dialog").close()));
 for (const [selector, opponent] of [["#recommendations", false], ["#opponentRecommendations", true]]) {
   $(selector).addEventListener("click", event => {
@@ -244,9 +247,12 @@ $("#champSearch").addEventListener("input", ()=>{
 $("#availableOnly").addEventListener("change", ()=>ui.result && renderPool());
 $("#compositionFilter").addEventListener("change", ()=>ui.result && renderPool());
 $("#skipButton").addEventListener("click", ()=>apply(null));
+// A click opens the engine's read on the champion first; Shift-click records it straight away.
 $("#champGrid").addEventListener("click", event=>{
   const button = event.target.closest("[data-champ]");
-  if (button && !button.disabled) apply(button.dataset.champ);
+  if (!button || button.disabled) return;
+  if (event.shiftKey) apply(button.dataset.champ);
+  else openOpinion(button.dataset.champ);
 });
 $("#undoButton").addEventListener("click", () => operation({type:"undo"}));
 $("#clearButton").addEventListener("click", ()=>{

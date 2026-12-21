@@ -45,8 +45,10 @@ const STEPS = [
   },
   {
     target: "#championPool", view: "board", title: "Champion pool",
-    body: ["Click a champion to record the current action for the team whose turn it is. Search by name, filter by role "
-      + "or trait, and tick Available only to hide banned, picked and Fearless-locked champions.",
+    body: ["Click a champion to see the engine's read before you commit: a verdict, why it works, its trade-offs, "
+      + "lane matchups against revealed picks and what the engine would take instead. Lock it in from there, "
+      + "or Shift-click to record it at once. Search by name, filter by role or trait, and tick Available only "
+      + "to hide banned, picked and Fearless-locked champions.",
       "Dimmed champions cannot be chosen. Skip ban records a missed ban."],
   },
   {
