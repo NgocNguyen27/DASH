@@ -1,4 +1,4 @@
-"""Train and backtest LeDAR's estimates using authorized local GRID files."""
+"""Train and backtest DASH's estimates using authorized local GRID files."""
 
 import argparse
 from collections import Counter, defaultdict, deque
@@ -243,7 +243,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("grid_root", type=Path, help="Authorized GRID checkout matching the local import.")
     parser.add_argument("--database", type=Path, default=GRID_DB)
-    parser.add_argument("--save-model", action="store_true", help="Save the evaluated model locally for LeDAR.")
+    parser.add_argument("--save-model", action="store_true", help="Save the evaluated model locally for DASH.")
     args = parser.parse_args()
     catalog = Catalog(RUNTIME / "champions.json")
     series = read_results(args.grid_root, args.database, catalog)

@@ -234,7 +234,7 @@ function clockText(seconds) {
 function briefing(macro) {
   const {team, opponent} = ui.result.state.config;
   const patterns = macro.patterns || {};
-  const lines = ["LeDAR game plan · " + team + " vs " + opponent, ""];
+  const lines = ["DASH game plan · " + team + " vs " + opponent, ""];
   const chip = row => row?.confidence ? " [" + row.confidence + " sample, " + row.games + " games]" : "";
   lines.push("FOCUS: " + headline(macro) + (patterns.headline ? chip(patterns.headlineSample) : " (composition rule of thumb)"));
   for (const call of patterns.calls || []) lines.push("  - " + call.text + chip(call));
@@ -300,7 +300,7 @@ function downloadBriefing() {
   const slug = (team + "-vs-" + opponent).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
   const link = Object.assign(document.createElement("a"), {
     href: URL.createObjectURL(new Blob([briefing(plan.macro)], {type: "text/plain"})),
-    download: "ledar-game-plan-" + slug + ".txt",
+    download: "dash-game-plan-" + slug + ".txt",
   });
   document.body.append(link);
   link.click();

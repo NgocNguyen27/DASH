@@ -8,7 +8,7 @@ const TRASH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false
 function showScreen(name) {
   toggleSeriesMenu(false);
   $("#appHeader").hidden = name === "account";
-  $("#headerTitle").textContent = name === "draft" ? "Draft workspace" : "LeDAR";
+  $("#headerTitle").textContent = name === "draft" ? "Draft workspace" : "DASH";
   $("#draftBreadcrumb").hidden = name !== "draft";
   for (const screen of ["account", "series", "draft"]) $("#" + screen + "Screen").hidden = screen !== name;
   if (name === "draft") offerTour();

@@ -5,14 +5,15 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090e1c">
   <meta name="description" content="Rehearse League of Legends tournament drafts with a local scouting assistant.">
-  <title>LeDAR · Draft &amp; Analytics Room for League of Legends</title>
+  <title>DASH · Draft Analytics &amp; Scouting Hub for League of Legends</title>
+  <link rel="icon" type="image/svg+xml" href="/logo.svg">
   <link rel="icon" type="image/png" href="/favicon.png">
   <link rel="stylesheet" href="/styles.css">
   <script type="module" src="/app.mjs"></script>
 </head>
 <body>
   <header id="appHeader" class="appbar" hidden>
-    <div class="brand"><span class="mark" aria-hidden="true"><i></i><i></i></span><span id="headerTitle">LeDAR</span></div>
+    <div class="brand"><img class="mark" src="/logo.svg" width="29" height="29" alt=""><span id="headerTitle">DASH</span></div>
     <nav id="draftBreadcrumb" class="draft-breadcrumb" aria-label="Draft navigation" hidden>
       <a href="/series">My series</a>
       <span class="breadcrumb-separator" aria-hidden="true">›</span>
@@ -27,9 +28,9 @@
   <section id="accountScreen" class="shell account-screen" hidden aria-labelledby="accountTitle">
     <div class="account-main">
       <div class="account-intro">
-        <img class="account-icon" src="/favicon.png" width="72" height="72" alt="">
-        <h1 id="accountTitle">LeDAR</h1>
-        <p class="account-subtitle">Draft &amp; Analytics Room for League of Legends</p>
+        <img class="account-icon" src="/logo.svg" width="72" height="72" alt="">
+        <h1 id="accountTitle">DASH</h1>
+        <p class="account-subtitle"><b>D</b>raft <b>A</b>nalytics &amp; <b>S</b>couting <b>H</b>ub</p>
         <p class="account-tagline">Rehearse tournament drafts with GRID scouting and turn your picks into a game plan.</p>
         <div class="account-draft-track" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
       </div>
@@ -44,9 +45,9 @@
       </form>
     </div>
     <footer class="account-footer">
-      <p><strong>Cloud9 × JetBrains Sky’s The Limit 2026</strong> · Hackathon entry: a draft rehearsal tool for League of Legends teams</p>
+      <p><strong>Cloud9 × JetBrains Sky’s The Limit 2026</strong> · Hackathon entry: a draft and scouting tool for League of Legends teams</p>
       <p>Scouting uses imported GRID match data. Accounts and saved drafts are kept on the server running this app; hosted demos may reset them.</p>
-      <p>LeDAR is an unofficial fan project and is not endorsed by Riot Games, Cloud9 or JetBrains. League of Legends is a trademark of Riot Games, Inc. Champion artwork via Riot Games Data Dragon.</p>
+      <p>DASH is an unofficial fan project and is not endorsed by Riot Games, Cloud9 or JetBrains. League of Legends is a trademark of Riot Games, Inc. Champion artwork via Riot Games Data Dragon.</p>
     </footer>
   </section>
   <section id="seriesScreen" class="shell series-screen" hidden aria-labelledby="seriesTitle">
@@ -207,7 +208,7 @@
         </section>
       </div>
     </div>
-    <footer class="draft-footer"><details><summary>Credits</summary><p>LeDAR isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc. Champion artwork via Data Dragon.</p></details></footer>
+    <footer class="draft-footer"><details><summary>Credits</summary><p>DASH isn't endorsed by Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of Riot Games, Inc. Champion artwork via Data Dragon.</p></details></footer>
     </div>
   </main>
   <dialog id="coachDialog" class="coach" aria-labelledby="coachTitle">

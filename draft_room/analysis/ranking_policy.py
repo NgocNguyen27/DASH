@@ -1,4 +1,4 @@
-"""Shared ban and pick ranking weights for LeDAR and its replay."""
+"""Shared ban and pick ranking weights for DASH and its replay."""
 
 import json
 

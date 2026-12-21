@@ -1,4 +1,4 @@
-# LeDAR web app with its built GRID scouting data.
+# DASH web app with its built GRID scouting data.
 # Build from a checkout that has the local import in .draft-room (see README, "Host with Docker").
 FROM python:3.13-slim
 

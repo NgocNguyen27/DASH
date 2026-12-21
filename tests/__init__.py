@@ -1,1 +1,1 @@
-"""LeDAR workflow checks."""
+"""DASH workflow checks."""

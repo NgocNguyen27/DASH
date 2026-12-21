@@ -1,4 +1,4 @@
-"""Local LeDAR accounts and their saved series."""
+"""Local DASH accounts and their saved series."""
 from contextlib import closing
 from datetime import datetime, timezone
 from hashlib import scrypt, sha256

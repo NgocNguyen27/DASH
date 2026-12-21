@@ -1,8 +1,8 @@
-"""Publish LeDAR, with its built scouting data, to a Hugging Face Docker Space.
+"""Publish DASH, with its built scouting data, to a Hugging Face Docker Space.
 
 Sign in first with `hf auth login` (a token with write access), then run from the project root:
 
-    python deploy/huggingface_space.py --space your-name/LeDAR
+    python deploy/huggingface_space.py --space your-name/DASH
 
 The Space receives the Dockerfile, the app code and the built data listed in .dockerignore. Raw GRID files are never
 uploaded. Add a Space secret LEDAR_ACCOUNTS, such as {"coach": "...", "judge-demo": "..."}, to create
@@ -25,26 +25,26 @@ FOLDERS = ["draft_room", "web"]
 
 def space_card(github):
     return f"""---
-title: LeDAR
+title: DASH
 emoji: 🎯
 colorFrom: blue
 colorTo: indigo
 sdk: docker
 app_port: 7860
 pinned: false
-short_description: Draft & Analytics Room for League of Legends
+short_description: Draft Analytics & Scouting Hub for League of Legends
 ---
 
-# LeDAR
+# DASH
 
-**Draft & Analytics Room for League of Legends**
+**Draft Analytics & Scouting Hub for League of Legends**
 
 A tournament draft rehearsal workspace with GRID-based scouting, built for the Cloud9 × JetBrains Sky's The Limit 2026
 hackathon. Source code: {github}
 
 Accounts and saved series reset when the Space restarts.
 
-LeDAR is an unofficial fan project and is not endorsed by Riot Games, Cloud9 or JetBrains. LeDAR isn't endorsed by
+DASH is an unofficial fan project and is not endorsed by Riot Games, Cloud9 or JetBrains. DASH isn't endorsed by
 Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or
 managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of
 Riot Games, Inc. Match data comes from GRID. Team names and logos belong to their respective organizations.
@@ -75,9 +75,9 @@ def space_host(api, repo_id):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--space", required=True, help="Space ID, such as your-name/LeDAR.")
+    parser.add_argument("--space", required=True, help="Space ID, such as your-name/DASH.")
     parser.add_argument("--private", action="store_true", help="Create the Space as private.")
-    parser.add_argument("--github", default="https://github.com/NgocNguyen27/LeDAR")
+    parser.add_argument("--github", default="https://github.com/NgocNguyen27/DASH")
     args = parser.parse_args()
     try:
         from huggingface_hub import HfApi
@@ -94,7 +94,7 @@ def main():
         target = Path(temp)
         stage(target, args.github)
         api.upload_folder(folder_path=target, repo_id=args.space, repo_type="space",
-                          commit_message="Deploy LeDAR",
+                          commit_message="Deploy DASH",
                           delete_patterns=["draft_room/**", "web/**", ".draft-room/**"])
     print(f"Uploaded. The Space builds now: https://huggingface.co/spaces/{args.space}")
     print(f"App address: {origin}")

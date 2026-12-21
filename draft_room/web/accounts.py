@@ -1,4 +1,4 @@
-"""Create LeDAR sign-in accounts. There is no public sign-up.
+"""Create DASH sign-in accounts. There is no public sign-up.
 
 At startup the server reads accounts from the environment:
 

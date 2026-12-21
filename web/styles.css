@@ -14,9 +14,7 @@ h2{font-size:1.08rem;letter-spacing:-.025em}
 .appbar{height:var(--appbar-height);padding:0 var(--appbar-gutter,clamp(20px,4vw,60px));display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--stroke);background:linear-gradient(105deg,#121d34f5,#0e1427f5 52%,#171930f5);position:relative}
 .brand,.app-actions{display:flex;align-items:center;gap:12px}
 .brand{font-size:1.16rem;font-weight:750;letter-spacing:-.035em}
-.mark{display:grid;grid-template-columns:repeat(2,6px);place-content:center;gap:3px;width:29px;height:29px;border:1px solid #5c503a;border-radius:10px;background:linear-gradient(145deg,#96fff1,#71bbff);transform:rotate(-5deg);border-color:#b5fff6;box-shadow:0 0 22px #48dbff38}
-.mark i{display:block;height:13px;background:#102340;transform:skewY(-28deg);border-radius:1px}
-.mark i+ i{height:8px;align-self:end;opacity:.65}
+.mark{display:block;width:29px;height:29px;border-radius:7px;box-shadow:0 0 22px #48dbff38}
 .button{white-space:nowrap;padding:8px 13px;border:1px solid transparent;border-radius:14px;min-height:36px;color:var(--text);font-weight:650;font-size:.88rem}
 .subtle{background:#222630;border-color:#343a47}.subtle:hover{background:#2b3040}
 .ghost{background:transparent;color:var(--sub)}.ghost:hover:enabled{background:#252a35;color:var(--text)}
@@ -498,6 +496,7 @@ dialog[open] {
 .account-icon { display: block; width: 72px; height: 72px; margin-bottom: 20px; filter: drop-shadow(0 6px 20px #3ebcff52); }
 .account-intro h1 { font-size: clamp(2.8rem, 6vw, 5.2rem); }
 .account-subtitle { margin: 6px 0 0; color: var(--blue); font-size: clamp(.8rem, 1.4vw, .95rem); font-weight: 650; letter-spacing: .14em; text-transform: uppercase; }
+.account-subtitle b { color: var(--text); font-weight: 850; }
 .account-tagline { max-width: 33ch; margin: 14px 0 0; color: var(--sub); font-size: clamp(.95rem, 2vw, 1.2rem); line-height: 1.6; }
 .account-draft-track { display: flex; width: min(100%, 240px); gap: 6px; margin-top: 24px; }
 .account-draft-track span { flex: 1; height: 3px; background: var(--blue); border-radius: 999px; opacity: .65; }

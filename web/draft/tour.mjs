@@ -83,7 +83,7 @@ const STEPS = [
   },
   {
     target: "#resultCta", title: "Record the result",
-    body: ["After the draft, record the winner here. LeDAR then sets up the next game.",
+    body: ["After the draft, record the winner here. DASH then sets up the next game.",
       "With Right of Choice, the losing team picks map side or draft order and the winner gets the other. Fearless "
       + "locks carry over automatically."],
     hiddenNote: "This button appears once the draft is complete.",

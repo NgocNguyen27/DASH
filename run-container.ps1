@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Run LeDAR in a local Docker container, using the settings in ledar.env.
+  Run DASH in a local Docker container, using the settings in ledar.env.
 
 .EXAMPLE
   .\run-container.ps1             # run the existing image on http://localhost:8791
@@ -66,10 +66,10 @@ do {
 
 if ($logs -notmatch "listening at") {
     Write-Host $logs
-    throw "LeDAR did not start. The container output is above."
+    throw "DASH did not start. The container output is above."
 }
 $accounts = ($logs -split "`n" | Where-Object { $_ -match "^Accounts ready" }) -join ""
 Write-Host ""
-Write-Host "LeDAR is running at $origin" -ForegroundColor Green
+Write-Host "DASH is running at $origin" -ForegroundColor Green
 if ($accounts) { Write-Host $accounts }
 Write-Host "Logs: docker logs -f $Name    Stop: .\run-container.ps1 -Stop"

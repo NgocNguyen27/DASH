@@ -1,4 +1,4 @@
-"""Run the LeDAR web app with python app.py."""
+"""Run the DASH web app with python app.py."""
 
 import argparse
 from concurrent.futures import ProcessPoolExecutor
@@ -40,7 +40,7 @@ STATIC = ROOT / "web"
 COOKIE = "draft_room_session"
 LIBRARY_COOKIE = "draft_room_account"
 ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javascript"),
-          "/favicon.png": ("favicon.png", "image/png"),
+          "/favicon.png": ("favicon.png", "image/png"), "/logo.svg": ("logo.svg", "image/svg+xml"),
           "/series.mjs": ("series.mjs", "text/javascript"),
           "/styles.css": ("styles.css", "text/css"),
           **{f"/draft/{name}.mjs": (f"draft/{name}.mjs", "text/javascript")
@@ -409,7 +409,7 @@ class Handler(BaseHTTPRequestHandler):
             self.json(503, {"error": "A local data source is unavailable. Try reopening the app."})
         except Exception:
             traceback.print_exc()
-            self.json(500, {"error": "LeDAR hit an internal error. Try again."})
+            self.json(500, {"error": "DASH hit an internal error. Try again."})
 
     def tracked_request(self):
         # Count requests in progress so a shutdown can let them finish before the final backup.
@@ -486,7 +486,7 @@ def main():
         if snapshots:
             server.app.library.on_change = snapshots.changed
         provision(server.app.library)
-        print(f"LeDAR listening at {origin}", flush=True)
+        print(f"DASH listening at {origin}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:

@@ -41,7 +41,7 @@ async function api(path, body, signal, timeout = ACTION_TIMEOUT) {
   } catch (error) {
     if (signal?.aborted) throw error;
     if (limit.timedOut()) throw Object.assign(new Error("The request timed out."), {timeout: true});
-    if (error instanceof TypeError) throw new Error("LeDAR could not be reached. Check that the app is still running.");
+    if (error instanceof TypeError) throw new Error("DASH could not be reached. Check that the app is still running.");
     throw error;
   } finally {
     limit.done();
@@ -50,7 +50,7 @@ async function api(path, body, signal, timeout = ACTION_TIMEOUT) {
     const message = typeof data?.error === "string" && data.error ? data.error : "Request failed (HTTP " + response.status + ").";
     throw Object.assign(new Error(message), {status: response.status, superseded: data?.superseded === true});
   }
-  if (data === null || typeof data !== "object") throw new Error("LeDAR sent an unreadable response.");
+  if (data === null || typeof data !== "object") throw new Error("DASH sent an unreadable response.");
   return data;
 }
 
@@ -276,7 +276,7 @@ async function start() {
     await series.start();
   } catch (error) {
     $("#startupError").hidden = false;
-    $("#startupError").textContent = "LeDAR could not load. " + error.message;
+    $("#startupError").textContent = "DASH could not load. " + error.message;
   }
 }
 
