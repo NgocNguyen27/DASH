@@ -4,7 +4,7 @@ from draft_room.analysis.coach import prepared_roles, score_options, team_picks
 from draft_room.analysis.coaching import opponent_view
 from draft_room.analysis.draft_strategy import RolePlans
 from draft_room.analysis.match_model import grid_matchup
-from draft_room.analysis.recommend_evidence import Scouting, win_rate
+from draft_room.analysis.recommend_evidence import CATEGORIES, Scouting, win_rate
 from draft_room.domain.champions import CARRY, ENGAGE, FRONTLINE, MAGIC, ROLES
 from draft_room.domain.state import blocked, next_move, other
 from draft_room.grid.history import analytics_history
@@ -22,6 +22,8 @@ CLOSE_GAP, WIDE_GAP = .35, 1.0
 # Options ranked this high stay playable even when the gap is wide.
 SHOWN, PLAYABLE_RANK = 3, 8
 RISK_LABELS = {"Lane risk", "Blind-pick risk", "Trade-off", "Unresolved roles"}
+# Recommendation points a win record must add or cost before it reads as a reason rather than a footnote.
+WIN_MINIMUM = .05
 # A player needs this many recent appearances before an empty pool counts against a pick.
 POOL_MINIMUM = 10
 
@@ -229,6 +231,17 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
                 add(risks, entry["label"], entry["text"])
             else:
                 add(strengths, entry["label"], entry["text"], points=points)
+        # Win rate: the champion's record for the picking team (ours for a pick, theirs for a ban). When the
+        # ranking weighs it, it is a reason or a trade-off like any other; otherwise it stays a footnote.
+        win = next((entry for entry in option.get("cardReasons", []) if entry["label"] == "Win rate"), None)
+        win_points = round(sum(entry["points"] for entry in option.get("scoutingReasons") or []
+                               if entry.get("category") == CATEGORIES[0])
+                           + sum(entry["points"] for entry in option.get("stageReasons") or []
+                                 if "win record" in entry["label"]), 3)
+        if win and not win["context"] and win_points >= WIN_MINIMUM:
+            add(strengths, "Win rate", win["text"], points=win_points)
+        elif win and not win["context"] and win_points <= -WIN_MINIMUM:
+            add(risks, "Win rate", win["text"])
         verb = "pick" if kind == "pick" else "ban"
         # The draft-history forecast and slot demand are usually the largest ranking terms. One line
         # carries both, so champion-specific reasons still fit on the card.
@@ -311,7 +324,9 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
     verdict = judge(kind, rank, gap, option, risks, settings["team"])
     alternatives = [{"id": row["id"], "tagline": row.get("tagline", ""), "draftDelta": row.get("draftDelta"),
                      "flex": bool(row.get("optionalFlex"))} for row in others][:3]
-    record = next((entry["text"] for entry in (option or {}).get("cardReasons", []) if entry["label"] == "Win rate"), "")
+    listed = {row["text"] for row in (*strengths, *risks)}
+    record = next((entry["text"] for entry in (option or {}).get("cardReasons", [])
+                   if entry["label"] == "Win rate" and entry["text"] not in listed), "")
     # Champion-specific reasons first, strongest first. The draft forecast often adds the most points, but it
     # says what teams usually do rather than why this champion fits, so it closes the list and is never cut.
     forecast = [row for row in strengths if row["label"] == "Draft forecast"]

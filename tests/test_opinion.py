@@ -105,6 +105,23 @@ class ReadTests(unittest.TestCase):
         # The simulated line is shown below the read, never as a reason.
         self.assertNotIn("Possible line", [row["label"] for row in read["strengths"]])
 
+    def win_option(self, points, context):
+        win = {"label": "Win rate", "text": "Cloud9 Kia · 12/15 wins (80%) vs. 63% overall.", "context": context}
+        option = self.option(scoutingReasons=[{"category": "Champion records", "points": points, "summary": "x"}])
+        option["cardReasons"] = [win, *option["cardReasons"]]
+        return self.read(option)
+
+    def test_a_scored_win_rate_is_a_reason_or_a_trade_off(self):
+        good = self.win_option(.3, context=False)
+        self.assertIn("Win rate", [row["label"] for row in good["strengths"]])
+        self.assertEqual(good["record"], "")
+        poor = self.win_option(-.3, context=False)
+        self.assertIn("Win rate", [row["label"] for row in poor["risks"]])
+        # Unweighted, it stays a footnote rather than a reason.
+        footnote = self.win_option(.3, context=True)
+        self.assertNotIn("Win rate", [row["label"] for row in footnote["strengths"] + footnote["risks"]])
+        self.assertIn("12/15", footnote["record"])
+
     def test_weak_forecasts_are_not_reasons(self):
         read = self.read(self.option(contextRank=9, demandPoints=-.3))
         self.assertNotIn("Draft forecast", [row["label"] for row in read["strengths"]])

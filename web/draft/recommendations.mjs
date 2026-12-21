@@ -112,7 +112,7 @@ function renderCardRead(row) {
     + group("good", read.kind === "pick" ? "Why it works" : "Why ban it", cardStrengths(read.strengths))
     + group("risk", "Trade-offs", read.risks.slice(0, 3))
     + (read.risks.length ? "" : '<span class="rec-reason rec-clear">No clear trade-off in the evidence.</span>')
-    + (win ? cardReason(win.label, win.text, win.context) : "")
+    + (win && !listed.has(win.text) ? cardReason(win.label, win.text, win.context) : "")
     + extras.map(entry => cardReason(entry.label, entry.text, entry.context)).join("");
 }
 
