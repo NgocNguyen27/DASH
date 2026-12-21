@@ -59,7 +59,7 @@ function updateDraftSettings(form) {
   const {actions, games, config} = creating ? ui.initial.state : ui.result.state;
   const active = actions.length > 0;
   const lcsChoices = games.length > 0 && form.elements.rules.value === "lcs";
-  const locks = {series: !creating, rules: active, sides: active || lcsChoices, patch: active || games.length > 0};
+  const locks = {series: !creating, rules: active, sides: active || lcsChoices};
   for (const element of form.querySelectorAll("[data-lock]")) {
     const locked = Boolean(locks[element.dataset.lock]);
     element.hidden = locked;
@@ -68,14 +68,13 @@ function updateDraftSettings(form) {
   const notes = [];
   if (locks.sides) notes.push(lcsChoices ? "Map side and pick order follow Right of Choice after Game 1."
     : "Map side, pick order and rules are fixed while a draft is in progress.");
-  if (!creating && locks.patch && config.patch) notes.push("The tournament patch is fixed once the series starts.");
   $("#settingsLockedNote").hidden = !notes.length;
   $("#settingsLockedNote").textContent = notes.join(" ");
   const summary = $("#settingsSummary");
   summary.hidden = creating;
   if (!creating) {
     const facts = ["Best of " + config.format, config.fearless ? "Full Fearless" : "Tournament draft",
-      config.rules === "lcs" ? "LCS Right of Choice" : "Manual sides", config.patch ? "Patch " + config.patch : "Custom patch"];
+      config.rules === "lcs" ? "LCS Right of Choice" : "Manual sides"];
     summary.innerHTML = '<div class="settings-teams">' + teamLogo(config.team) + "<strong>" + escapeHtml(config.team)
       + '</strong><span>vs</span><strong>' + escapeHtml(config.opponent) + "</strong>" + teamLogo(config.opponent) + "</div>"
       + '<div class="settings-facts">' + facts.map(fact => "<span>" + escapeHtml(fact) + "</span>").join("") + "</div>";
@@ -107,7 +106,7 @@ export function openSettings(config, creating = false) {
     : "Tournament rules and the ranking engine for this rehearsal.";
   showSettingsTab("match");
   $("#saveSettings").textContent = creating ? "Start series" : "Save settings";
-  for (const field of ["team","opponent","side","first","format","rules","patch"]) form.elements[field].value = config[field];
+  for (const field of ["team","opponent","side","first","format","rules"]) form.elements[field].value = config[field];
   for (const field of ["comfort","disabled"]) form.elements[field].value = config[field].map(champName).join(", ");
   form.elements.plannedPick.value = config.plannedPick ? champName(config.plannedPick) : "";
   form.elements.fearless.checked = config.fearless;
@@ -157,9 +156,11 @@ export function bindSettings(operation, createSeries) {
     try {
       const config = Object.fromEntries(fields);
       // Locked fields are disabled, so FormData skips them; keep their current values.
-      for (const field of ["side", "first", "rules", "patch", "format"]) {
+      for (const field of ["side", "first", "rules", "format"]) {
         config[field] ??= form.elements[field].value;
       }
+      // The demo hides the tournament patch: new series use none, and an existing series keeps its own.
+      config.patch = form.dataset.creating === "true" ? "" : ui.result.state.config.patch || "";
       config.source = "grid";
       const locked = form.dataset.creating !== "true";
       for (const [name, suffix] of teamFields) {

@@ -99,7 +99,7 @@ const STEPS = [
   },
   {
     target: "#settingsButton", title: "Match settings",
-    body: ["Teams, series format, draft rules, map side, patch and the ranking engine.",
+    body: ["Teams, series format, draft rules, map side and the ranking engine.",
       "Settings that can no longer change once the series has started are hidden, and the panel says why."],
   },
   {

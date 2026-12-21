@@ -272,9 +272,6 @@ async function start() {
     ui.grid = data.grid;
     ui.teams = new Map((data.teamDirectory || []).map(team => [team.name.toLowerCase(), team]));
     ui.patch = data.patch;
-    const patchSelect = $("#settingsForm").elements.patch;
-    patchSelect.add(new Option("Custom · manual disables", ""));
-    for (const patch of data.tournamentPatches) patchSelect.add(new Option("LCS " + patch, patch));
     for (const label of data.compositionTraits) $("#compositionFilter").add(new Option(label, label));
     await series.start();
   } catch (error) {
