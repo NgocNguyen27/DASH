@@ -158,7 +158,7 @@ def ranked(kind, choices, ours, theirs, home, enemy, comfort, catalog, limit=3, 
         strategy_reasons = (strategy.pick(cid) if kind == "pick" else strategy.ban(cid)) if strategy else []
         if strategy and strategy.primary_only:
             for entry in strategy_reasons:
-                if (entry["label"] != "Can hold with less jungle attention"
+                if (entry["label"] != "Holds lane alone"
                         and not entry.get("protectsPlannedPick") and entry["points"]):
                     entry.update(rawPoints=entry["points"], points=0.0, weight=0)
         raw_strategy = evidence_points(strategy_reasons)
@@ -413,12 +413,14 @@ def series_reasons(row, config):
     for entry in [entry for entry in row["fearlessReasons"]
                   if entry.get("effect") and entry.get("rawPoints", entry["points"])][:3]:
         groups.setdefault(entry["effect"], []).append(entry["summary"])
-    if groups:
-        text = ", ".join(FEARLESS_EFFECTS[effect].format(names=names(items), team=config["team"],
-                                                         opponent=config["opponent"])
-                         for effect, items in groups.items())
-        result.append({"label": "Fearless effect", "text": f"Later games: {text}.",
-                       "context": not row.get("fearlessPoints")})
+    # Gains and costs on separate lines: one line mixing both is hard to read at a glance.
+    for label, effects in (("Fearless gain", ("deny", "keep")), ("Fearless cost", ("spend", "leave"))):
+        parts = [FEARLESS_EFFECTS[effect].format(names=names(groups[effect]), team=config["team"],
+                                                 opponent=config["opponent"])
+                 for effect in effects if effect in groups]
+        if parts:
+            result.append({"label": label, "text": f"Later games: {'; '.join(parts)}.",
+                           "context": not row.get("fearlessPoints")})
     return result
 
 
@@ -460,9 +462,10 @@ def recommendation_tagline(row, scouting, home, enemy, config, catalog):
         if any(entry["label"] == "Our comfort" for entry in row["shortlistReasons"]):
             return f"One of {team}'s designated comfort picks."
     # The draft-history forecast is usually the largest ranking term; say so when it leads.
-    if row.get("contextRank") and row["contextRank"] <= 2 and row.get("contextPoints", 0) >= .9:
-        return (f"Recent pro drafts make it the {'most' if row['contextRank'] == 1 else 'second most'} likely "
-                f"{row['kind']} at this point.")
+    # With plain phase weights the top two forecast ranks add about 0.85 and 0.65 points.
+    if row.get("contextRank") and row["contextRank"] <= 2 and row.get("contextPoints", 0) >= .6:
+        return (f"The {'most' if row['contextRank'] == 1 else 'second most'} likely {row['kind']} here, "
+                f"from pro drafts and both teams' habits.")
     sample = home if pick else enemy
     count = sample["picks"].get(cid, 0)
     if count >= 3 and count / max(1, sample["games"]) >= .12:

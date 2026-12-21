@@ -135,6 +135,15 @@ class DuoPlanner:
         a, b = (self.catalog.name(cid) for cid in entry.champions)
         return f"{a} + {b}. {self.record_text(entry)}"
 
+    def short_record(self, entry):
+        """Card text: results together in pro play and on this team, without pick-rate shares."""
+        wins, picks = entry.archive
+        parts = [f"{wins}/{picks} wins together in pro play" if picks else "not seen together in pro play"]
+        if entry.team_total:
+            team_wins, team_picks = entry.team
+            parts.append(f"{self.team} {team_wins}/{team_picks}" if team_picks else f"{self.team} hasn't played it")
+        return "; ".join(parts) + "."
+
     def dependency_text(self, entry, cid):
         if not self.scouting or not entry.archive[1]:
             return ""
@@ -154,9 +163,12 @@ class DuoPlanner:
             best = max(locked, key=lambda entry: (entry.points, entry.archive[1]))
             label = f"{best.kind} duo" if best.points >= 0 else f"{best.kind} trade-off"
             detail = self.detail(best)
+            a, b = (self.catalog.name(c) for c in best.champions)
+            summary = f"{a} + {b}: {self.short_record(best)}"
             if best.points < 0:
                 detail += " Joint results lag the champions' results with other partners."
-            return reason(label, detail, best.points, detail)
+                summary += " Weaker together than with other partners."
+            return reason(label, detail, best.points, summary)
         good = [entry for entry in locked if entry.points >= .12 or entry.partner(cid) in entry.concentrated]
         if good:
             best = max(good, key=lambda entry: (entry.points, entry.archive[1]))
@@ -182,7 +194,9 @@ class DuoPlanner:
             if self.can_be_taken:
                 detail += "The opponent can pick the partner first. "
             detail += self.record_text(selected)
-            return reason(f"Plan {selected.kind} duo", detail, .32 * selected.points, detail)
+            summary = (f"Pair with {partner} on picks {self.pick} and {self.same_round}"
+                       + (" (they can take it first)" if self.can_be_taken else "") + f": {self.short_record(selected)}")
+            return reason(f"Plan {selected.kind} duo", detail, .32 * selected.points, summary)
         if strict and self.phase == 2:
             if backups and selected:
                 replacement = self.catalog.name(backups[0].partner(cid))

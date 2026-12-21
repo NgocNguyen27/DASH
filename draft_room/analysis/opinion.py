@@ -211,7 +211,9 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
         # What each card line adds to the rank, so reasons read in order of weight and a line that
         # costs points is listed as a trade-off.
         contribution = reason_points(option)
-        signs = {"Fearless effect": option.get("fearlessPoints") or 0,
+        # A Fearless gain or cost line counts only when the Fearless term is weighted at all.
+        fearless = option.get("fearlessPoints") or 0
+        signs = {"Fearless gain": abs(fearless), "Fearless cost": -abs(fearless),
                  "Later pick effect": option.get("laterRankPoints") or 0}
         for entry in option.get("cardReasons", []):
             if entry["label"] == "Win rate" or (entry["label"] in signs and not signs[entry["label"]]):
@@ -239,10 +241,13 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
         if option.get("contextRank") and option["contextRank"] <= 5 and forecast > 0:
             place = {1: f"the most likely {verb}", 2: f"the second most likely {verb}",
                      3: f"the third most likely {verb}"}.get(option["contextRank"], f"one of the five most likely {verb}s")
-            add(strengths, "Draft history", f"Recent pro drafts make it {place} at this point. "
-                + (slot if demand > 0 else ""), points=forecast + max(demand, 0))
+            # The forecast blends league drafts with the teams' own recent drafts (see analysis.responses).
+            sources = (f"{settings['team']}'s own drafts" if kind == "pick"
+                       else f"{settings['team']}'s bans and {settings['opponent']}'s picks")
+            add(strengths, "Draft forecast", f"{place[0].upper() + place[1:]} at this point, from recent pro drafts "
+                f"and {sources}. " + (slot if demand > 0 else ""), points=forecast + max(demand, 0))
         elif slot and demand >= .15:
-            add(strengths, "Draft history", slot, points=demand)
+            add(strengths, "Draft forecast", slot, points=demand)
         if slot and demand <= -.15:
             add(risks, "Rare at this slot", slot)
         exposed = [entry for entry in option.get("laterPickReasons", [])

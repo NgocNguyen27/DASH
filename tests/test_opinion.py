@@ -93,8 +93,9 @@ class ReadTests(unittest.TestCase):
 
     def test_largest_driver_leads_and_costs_are_trade_offs(self):
         read = self.read(self.option())
-        self.assertEqual([row["label"] for row in read["strengths"]][:2], ["Draft history", "Team familiarity"])
-        self.assertIn("the most likely pick", read["strengths"][0]["text"])
+        self.assertEqual([row["label"] for row in read["strengths"]][:2], ["Draft forecast", "Team familiarity"])
+        self.assertIn("The most likely pick", read["strengths"][0]["text"])
+        self.assertIn("Cloud9 Kia's own drafts", read["strengths"][0]["text"])
         self.assertIn("20/160", read["strengths"][0]["text"])
         self.assertIn("Mid–Jungle trade-off", [row["label"] for row in read["risks"]])
         # The simulated line is shown below the read, never as a reason.
@@ -102,7 +103,7 @@ class ReadTests(unittest.TestCase):
 
     def test_weak_forecasts_are_not_reasons(self):
         read = self.read(self.option(contextRank=9, demandPoints=-.3))
-        self.assertNotIn("Draft history", [row["label"] for row in read["strengths"]])
+        self.assertNotIn("Draft forecast", [row["label"] for row in read["strengths"]])
         self.assertIn("Rare at this slot", [row["label"] for row in read["risks"]])
 
 

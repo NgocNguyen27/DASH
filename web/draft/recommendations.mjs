@@ -82,6 +82,14 @@ function cardReason(label, text, context = false) {
     + (context ? ' <span class="rec-context">(context)</span>' : '') + '</span>';
 }
 
+// The three strongest reasons, plus the player line when it ranks lower: who plays the champion matters to a
+// coach even though it is not a ranking term.
+function withPlayer(strengths) {
+  const top = strengths.slice(0, 3);
+  const player = strengths.find(item => item.label === "Player pool");
+  return player && !top.includes(player) ? [...top, player] : top;
+}
+
 // The card shows the same read as the Why? Overview, cut to fit: verdict, best reasons, every trade-off.
 function renderCardRead(row) {
   const read = row.read;
@@ -98,7 +106,7 @@ function renderCardRead(row) {
   const rank = read.rank && read.verdict.level !== "flex" ? '<span class="rec-rank">Engine rank #' + read.rank + '</span>' : "";
   return '<div class="rec-verdict-line"><span class="rec-verdict" data-tone="' + (VERDICT_TONES[read.verdict.level] || "mixed")
     + '" title="' + escapeHtml(read.verdict.text) + '">' + escapeHtml(read.verdict.label) + '</span>' + rank + '</div>'
-    + group("good", read.kind === "pick" ? "Why it works" : "Why ban it", read.strengths.slice(0, 3))
+    + group("good", read.kind === "pick" ? "Why it works" : "Why ban it", withPlayer(read.strengths))
     + group("risk", "Trade-offs", read.risks.slice(0, 3))
     + (read.risks.length ? "" : '<span class="rec-reason rec-clear">No clear trade-off in the evidence.</span>')
     + (win ? cardReason(win.label, win.text, win.context) : "")

@@ -331,7 +331,7 @@ class DraftTest(unittest.TestCase):
         strategy = DraftStrategy(self.catalog, evidence, config, ["Cassiopeia"], ["Leblanc"], {"Vex"})
         rows = {row["label"]: row for row in strategy.pick("Vex")}
         self.assertIn("move Cassiopeia Bot", rows["Flex away from counter"]["detail"])
-        self.assertIn("7/8", rows["Can hold with less jungle attention"]["detail"])
+        self.assertIn("7/8", rows["Holds lane alone"]["detail"])
         strategy = DraftStrategy(self.catalog, evidence, config, [], ["Ornn"], {"Cassiopeia", "Leblanc", "Orianna"})
         self.assertEqual({row["label"] for row in strategy.ban("Leblanc")},
                          {"Protect the pick", "Squeeze the role pool"})

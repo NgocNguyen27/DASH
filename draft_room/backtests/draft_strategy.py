@@ -41,7 +41,7 @@ FEATURES = {
     "pick": {
         "Flex": FLEX_REASON_LABELS,
         "Blind-pick risk": {"Blind-pick risk"},
-        "Low jungle attention": {"Can hold with less jungle attention"},
+        "Low jungle attention": {"Holds lane alone"},
         "Composition": {"Peel against dive", "Reach against poke", "Hold against siege",
                         "Poke / siege", "Protect the hypercarry", "Side-lane pressure"},
     },

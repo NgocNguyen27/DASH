@@ -86,10 +86,12 @@ class SeriesEffectTest(unittest.TestCase):
         card = recommendation_reasons(row, None, sample, sample, self.config)
         labels = [entry["label"] for entry in card]
         self.assertNotIn("Deny Azir", labels)
-        self.assertEqual(labels.count("Fearless effect"), 1)
+        # Denying and keeping champions are gains; both land on the one gain line.
+        self.assertEqual(labels.count("Fearless gain"), 1)
+        self.assertNotIn("Fearless cost", labels)
         self.assertLess(labels.index("Win rate"), labels.index("Later pick effect"))
-        self.assertLess(labels.index("Later pick effect"), labels.index("Fearless effect"))
-        text = next(entry["text"] for entry in card if entry["label"] == "Fearless effect")
+        self.assertLess(labels.index("Later pick effect"), labels.index("Fearless gain"))
+        text = next(entry["text"] for entry in card if entry["label"] == "Fearless gain")
         # Team names keep the text right on either side's cards.
         team, opponent = self.config["team"], self.config["opponent"]
         self.assertIn(f"takes Azir and Orianna away from {opponent}", text)

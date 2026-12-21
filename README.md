@@ -228,6 +228,8 @@ Forecast rank is a strong signal for reproducing historical choices. This period
 
 The Pick packages experiment applies the package bonus to phase-weighted recommendations. The default uses that search for exploration only. Why? explains the scoring multipliers, and Branches shows the package preview when another allied pick remains in this phase.
 
+Every phase now uses plain multipliers (1 for forecast, demand and continuation). Earlier multipliers were tuned only for agreement with recorded drafts:
+
 | Phase | Forecast | Demand | Continuation |
 |---|---:|---:|---:|
 | First bans | 2.5 | 1.5 | 1 |
@@ -235,7 +237,20 @@ The Pick packages experiment applies the package bonus to phase-weighted recomme
 | Second bans | 3 | 1.5 | 1 |
 | Second picks | 1 | 1 | 1 |
 
-For each phase, a 72-point grid search maximizes top-three agreement plus 0.35 times reciprocal rank within three, penalized by 0.001 times squared distance from unit multipliers. Validation used 108 series and 6,180 decisions starting 2025-08-10. Series ending on or after 2026-01-24 were excluded. The selected multipliers are frozen in `draft_room/analysis/phase_weights.py`.
+For each phase, a 72-point grid search maximized top-three agreement plus 0.35 times reciprocal rank within three, penalized by 0.001 times squared distance from unit multipliers. Validation used 108 series and 6,180 decisions starting 2025-08-10. They let league-wide draft habits outweigh team, player and matchup evidence: in a 40-turn audit, draft history made up a median 64% of each top card's score. They are kept as `AGREEMENT_WEIGHTS` in `draft_room/analysis/phase_weights.py`.
+
+### Team habits in the forecast
+
+The forecast adds each team's own recent drafts to the league-wide counts. For a pick it uses the acting team's picks in that phase. For a ban it weighs the banning team's own bans in that phase and the other team's picks, half each. The last 40 drafts count, with a half-life of eight drafts, and a team with n drafts on record gets n / (n + 6) of the full habit term. The response snapshot (`grid-responses.json`, version 2) stores these habits; rebuild it with `python -m draft_room.grid.responses <grid_root>`.
+
+`python -m draft_room.backtests.team_forecast <grid_root> [--validation]` replays every saved decision chronologically and compares the forecast and the final ranking before and after. Against the earlier league-only forecast with agreement weights, team habits with plain weights:
+
+| Window | Decisions | Top-three agreement | Wins gap (95% interval) | Ban forecast top three |
+|---|---:|---:|---:|---:|
+| Validation | 6,180 | −2.1 points | −0.010 to +0.008 | 43.7% vs 42.4% |
+| Holdout | 8,420 | −2.2 points | +0.001 to +0.018 | 37.1% vs 36.4% |
+
+The change gives up about two points of agreement with what pro teams did, for an equal or slightly better winner-minus-loser gap. Replacing league counts with team habits, trusting all 40 drafts equally, halving the forecast weights, or forecasting bans only from the other team's picks each did worse on agreement or on the validation wins test. In the same audit, draft history's median share of a top card's score fell to 53%.
 
 Package search considers the next allied pick in the same phase. It checks up to eight feasible partners per first pick using draft history in both orders, pairing evidence and composition fit. On consecutive picks it compares the two orders when both appear in search. Across an opponent turn, it considers partners available after the simulated reply and counts how often the first champion disappears in other simulated lines. It refreshes downstream moves after changing partners. The adjustment is capped at ±0.32 points. Opponent responses can invalidate a planned partner. The board recalculates after each actual move.
 

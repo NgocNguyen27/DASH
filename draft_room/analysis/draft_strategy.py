@@ -201,9 +201,11 @@ class DraftStrategy:
                 gold, n, counter = min(threats)
                 detail = (f"{self.name(counter)} is a played {main_role} reply. "
                           f"{self.name(cid)} averaged {gold:+.0f} gold at 15 in {n} inferred meetings.")
+                summary = f"{self.name(counter)} can answer it in {main_role}: {gold:+.0f} gold at 15 ({n} games)."
                 if flex and not self.primary_only:
                     detail += f" Keep {' / '.join(flex)} open as a fallback."
-                results.append(reason("Blind-pick risk", detail, -.28 if not flex else -.12, detail))
+                    summary += f" Keep {' / '.join(flex)} open as a fallback."
+                results.append(reason("Blind-pick risk", detail, -.28 if not flex else -.12, summary))
         support = self.low_support(cid, main_role)
         if support:
             results.append(support)
@@ -241,7 +243,9 @@ class DraftStrategy:
 
     def low_support(self, cid, role):
         if detail := low_support_detail(self.data, cid, role, self.name(cid)):
-            return reason("Can hold with less jungle attention", detail, .18, detail)
+            gold, n, held = self.data["lowSupport"][f"{role}|{cid}"]
+            return reason("Holds lane alone", detail, .18,
+                          f"Within 350 gold at 8–9 min without jungle help in {held}/{n} {role} games.")
 
     def comp_pick(self, cid):
         allies, rivals = set(self.ours), set(self.theirs)

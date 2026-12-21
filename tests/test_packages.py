@@ -4,7 +4,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 
 from draft_room.analysis.coach import score_options
-from draft_room.analysis.phase_weights import adjustment, order_options, PHASE_WEIGHTS, UNIT
+from draft_room.analysis.phase_weights import adjustment, order_options, AGREEMENT_WEIGHTS, PHASE_WEIGHTS, UNIT
 from draft_room.analysis.responses import ResponseHistory
 from draft_room.analysis.rotation import rotation_lines
 from draft_room.backtests.phase_report import evaluate
@@ -94,5 +94,8 @@ class PickPackages(unittest.TestCase):
                          [["Y", 1, 0, 0, 0, 0, "X", "X"]]))
         result = evaluate(rows)
         self.assertEqual(result[0][3]["combined"], {"ordered": 0, "unordered": 1})
+        # A strong forecast multiplier can still reorder close options; the live weights are plain.
         self.assertEqual(order_options([["X",1,0,0,0,0,None,None],["Y",.5,.2,0,0,0,None,None]],
-                                       PHASE_WEIGHTS[3])[0][0], "Y")
+                                       AGREEMENT_WEIGHTS[3])[0][0], "Y")
+        self.assertEqual(order_options([["X",1,0,0,0,0,None,None],["Y",.5,.2,0,0,0,None,None]],
+                                       PHASE_WEIGHTS[3])[0][0], "X")
