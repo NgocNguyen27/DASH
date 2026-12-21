@@ -91,12 +91,16 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(points["Joint results lag."], -.2)
         self.assertEqual(points["Team familiarity"], .5)
 
-    def test_largest_driver_leads_and_costs_are_trade_offs(self):
+    def test_champion_reasons_lead_the_forecast_closes_and_costs_are_trade_offs(self):
         read = self.read(self.option())
-        self.assertEqual([row["label"] for row in read["strengths"]][:2], ["Draft forecast", "Team familiarity"])
-        self.assertIn("The most likely pick", read["strengths"][0]["text"])
-        self.assertIn("Cloud9 Kia's own drafts", read["strengths"][0]["text"])
-        self.assertIn("20/160", read["strengths"][0]["text"])
+        labels = [row["label"] for row in read["strengths"]]
+        # The forecast adds the most points here, but champion-specific reasons come first.
+        self.assertEqual(labels[0], "Team familiarity")
+        self.assertEqual(labels[-1], "Draft forecast")
+        forecast = read["strengths"][-1]["text"]
+        self.assertIn("The most likely pick", forecast)
+        self.assertIn("Cloud9 Kia's own drafts", forecast)
+        self.assertIn("20/160", forecast)
         self.assertIn("Mid–Jungle trade-off", [row["label"] for row in read["risks"]])
         # The simulated line is shown below the read, never as a reason.
         self.assertNotIn("Possible line", [row["label"] for row in read["strengths"]])

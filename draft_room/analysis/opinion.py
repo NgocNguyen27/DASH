@@ -312,11 +312,15 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
     alternatives = [{"id": row["id"], "tagline": row.get("tagline", ""), "draftDelta": row.get("draftDelta"),
                      "flex": bool(row.get("optionalFlex"))} for row in others][:3]
     record = next((entry["text"] for entry in (option or {}).get("cardReasons", []) if entry["label"] == "Win rate"), "")
-    strengths.sort(key=lambda row: -row["points"])
+    # Champion-specific reasons first, strongest first. The draft forecast often adds the most points, but it
+    # says what teams usually do rather than why this champion fits, so it closes the list and is never cut.
+    forecast = [row for row in strengths if row["label"] == "Draft forecast"]
+    reasons = sorted((row for row in strengths if row["label"] != "Draft forecast"), key=lambda row: -row["points"])
+    strengths = reasons[:5 - len(forecast)] + forecast
     risks.sort(key=lambda row: -row["weight"])
     return {"id": cid, "kind": kind, "side": turn["side"], "phase": turn["phase"], "team": settings["team"],
             "opponent": settings["opponent"], "role": role, "verdict": verdict,
-            "strengths": strengths[:5], "risks": risks[:5], "matchups": matchups, "player": fit,
+            "strengths": strengths, "risks": risks[:5], "matchups": matchups, "player": fit,
             "record": record, "rank": rank, "considered": considered, "gap": gap,
             "draftDelta": (option or {}).get("draftDelta"), "bestDelta": (best or {}).get("draftDelta"),
             "best": best["id"] if best else None, "tagline": (option or {}).get("tagline", ""),
