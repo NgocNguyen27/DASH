@@ -8,6 +8,7 @@ import {bindResult, renderResult} from "./draft/result.mjs";
 import {bindTour} from "./draft/tour.mjs";
 import {bindOpinion, openOpinion, syncOpinion} from "./draft/opinion.mjs";
 import {bindSeries, renderSeriesGames} from "./series.mjs";
+import {startTitleMotion} from "./brand.mjs";
 import {bindPreferences, renderPreferences} from "./draft/preferences.mjs";
 
 const ACTION_TIMEOUT = 30_000, ANALYSIS_TIMEOUT = 90_000;
@@ -217,6 +218,7 @@ bindRecommendationTabs();
 bindResult(operation);
 bindPreferences(operation);
 bindTour();
+startTitleMotion();
 bindOpinion(api, id => apply(id), showRecommendation);
 document.querySelectorAll(".close-dialog").forEach(button => button.addEventListener("click", ()=>button.closest("dialog").close()));
 for (const [selector, opponent] of [["#recommendations", false], ["#opponentRecommendations", true]]) {

@@ -41,7 +41,7 @@ COOKIE = "draft_room_session"
 LIBRARY_COOKIE = "draft_room_account"
 ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javascript"),
           "/favicon.png": ("favicon.png", "image/png"), "/logo.svg": ("logo.svg", "image/svg+xml"),
-          "/series.mjs": ("series.mjs", "text/javascript"),
+          "/series.mjs": ("series.mjs", "text/javascript"), "/brand.mjs": ("brand.mjs", "text/javascript"),
           "/styles.css": ("styles.css", "text/css"),
           **{f"/draft/{name}.mjs": (f"draft/{name}.mjs", "text/javascript")
              for name in ("board", "coaching", "macro", "opinion", "preferences", "recommendations", "result",

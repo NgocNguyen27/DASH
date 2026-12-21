@@ -495,8 +495,20 @@ dialog[open] {
 }
 .account-icon { display: block; width: 72px; height: 72px; margin-bottom: 20px; filter: drop-shadow(0 6px 20px #3ebcff52); }
 .account-intro h1 { font-size: clamp(2.8rem, 6vw, 5.2rem); }
-.account-subtitle { margin: 6px 0 0; color: var(--blue); font-size: clamp(.8rem, 1.4vw, .95rem); font-weight: 650; letter-spacing: .14em; text-transform: uppercase; }
-.account-subtitle b { color: var(--text); font-weight: 850; }
+/* Sign-in title: DASH unfolds into its full name and folds back. brand.mjs sets the sizes and colors each frame.
+   Headings paint a gradient through background-clip: text, which takes the shape of every glyph inside, clipped
+   or not, so this title turns it off and gives each initial its own gradient instead. */
+.dash-title { display: flex; align-items: center; white-space: nowrap; height: calc(clamp(2.8rem, 6vw, 5.2rem) * 1.08);
+  background: none; color: var(--text); }
+/* The negative heading letter-spacing makes each letter's box narrower than its glyph; padding widens the painted
+   gradient to the whole glyph and the negative margin keeps the spacing. */
+.dash-title b { padding-right: .12em; margin-right: -.12em; background: linear-gradient(105deg, #fff 10%, #c3e8ff 60%, #bdbaff);
+  -webkit-background-clip: text; background-clip: text; color: transparent; }
+.dash-word { display: flex; }
+.dash-rest { display: block; width: 0; overflow: hidden; visibility: hidden; }
+.dash-rest > span { display: block; color: transparent; }
+.dash-title.is-measuring .dash-rest { width: auto !important; }
+.dash-title.is-measuring .dash-word + .dash-word { margin-left: .27em !important; }
 .account-tagline { max-width: 33ch; margin: 14px 0 0; color: var(--sub); font-size: clamp(.95rem, 2vw, 1.2rem); line-height: 1.6; }
 .account-draft-track { display: flex; width: min(100%, 240px); gap: 6px; margin-top: 24px; }
 .account-draft-track span { flex: 1; height: 3px; background: var(--blue); border-radius: 999px; opacity: .65; }
