@@ -8,6 +8,7 @@ import {bindResult, renderResult} from "./draft/result.mjs";
 import {bindTour} from "./draft/tour.mjs";
 import {bindOpinion, openOpinion, syncOpinion} from "./draft/opinion.mjs";
 import {bindSeries, renderSeriesGames} from "./series.mjs";
+import {bindPreferences, renderPreferences} from "./draft/preferences.mjs";
 
 const ACTION_TIMEOUT = 30_000, ANALYSIS_TIMEOUT = 90_000;
 
@@ -76,6 +77,7 @@ function renderAnalysis(error = "") {
   renderDraftScore(error);
   renderMacro(error);
   renderCoaching();
+  renderPreferences();
   if (pending) {
     renderRecommendationLoading(error);
     for (const selector of ["#recommendationContext", "#opponentContext"]) {
@@ -129,6 +131,7 @@ function render(previousCount = ui.result.state.actions.length) {
   renderBoard();
   renderPool();
   renderSeriesGames();
+  renderPreferences();
   renderResult();
   syncOpinion();
   // Only animate committed turns. Busy renders, restored drafts and filters reuse the same board.
@@ -212,6 +215,7 @@ bindGamePlan();
 bindCoaching();
 bindRecommendationTabs();
 bindResult(operation);
+bindPreferences(operation);
 bindTour();
 bindOpinion(api, id => apply(id), showRecommendation);
 document.querySelectorAll(".close-dialog").forEach(button => button.addEventListener("click", ()=>button.closest("dialog").close()));

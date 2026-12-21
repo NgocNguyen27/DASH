@@ -724,6 +724,22 @@ body:has(#draftScreen:not([hidden])) .appbar { position: sticky; top: 0; z-index
 }
 
 .sidebar-games { padding: 12px; }
+.sidebar-preferences { display: grid; gap: 6px; padding: 12px; }
+#preferencesTitle { font-size: .86rem; color: var(--sub); font-weight: 700; }
+.preference-field { font-size: .76rem; color: var(--sub); }
+#preferredComposition { width: 100%; min-width: 0; background: #101a28c4; border-color: #a0b7cb4f;
+  box-shadow: inset 0 1px 3px #080e1b36; font-size: .8rem; }
+.preference-status { display: grid; gap: 4px; font-size: .76rem; }
+.preference-status ul { display: grid; gap: 3px; list-style: none; margin: 0; padding: 0; }
+.preference-status li { display: flex; gap: 6px; align-items: baseline; color: var(--sub); }
+.preference-status li::before { content: "○"; flex: none; }
+.preference-status li.is-met { color: var(--text); }
+.preference-status li.is-met::before { content: "✓"; color: var(--gold); }
+.preference-status .preference-note { margin: 0; color: var(--sub); }
+.preference-status .preference-note.is-warning { color: var(--gold); }
+.preference-status .preference-label { margin: 4px 0 0; color: var(--sub); font-size: .7rem; font-weight: 700;
+  letter-spacing: .04em; text-transform: uppercase; }
+.preference-status .preference-threats li::before { content: "⊘"; }
 .sidebar-games #seriesGames { margin-top: 6px; }
 .sidebar-dock { display: grid; gap: 5px; margin-top: auto; justify-items: start; }
 .sidebar-tools { display: grid; gap: 5px; justify-items: start; }

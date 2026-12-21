@@ -1,6 +1,7 @@
 """The engine's opinion on one pick or ban that the coach is considering."""
 
 from draft_room.analysis.coach import prepared_roles, score_options, team_picks
+from draft_room.analysis import preference
 from draft_room.analysis.coaching import opponent_view
 from draft_room.analysis.draft_strategy import RolePlans
 from draft_room.analysis.match_model import grid_matchup
@@ -291,7 +292,19 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
     role = None
     matchups = []
     fit = None
+    if kind == "ban" and (plan := settings.get("preferredComposition", "")):
+        # A ban that removes a champion able to break the coach's preferred composition.
+        pieces = option["preferenceNeeds"] if option and "preferenceNeeds" in option else preference.threats(plan, cid)
+        add(strengths, "Preferred plan", preference.protects(plan, pieces) if pieces else "",
+            points=(option or {}).get("preferencePoints", preference.threat_points(pieces)))
     if kind == "pick":
+        # The coach's preferred composition for this game: what this pick adds to it, or what skipping it costs.
+        if plan := settings.get("preferredComposition", ""):
+            pieces = (option["preferenceNeeds"] if option and "preferenceNeeds" in option
+                      else preference.filled(plan, ours, cid))
+            add(strengths, "Preferred plan", preference.describe(plan, pieces) if pieces else "",
+                points=(option or {}).get("preferencePoints", preference.points(plan, pieces)))
+            add(risks, "Off plan", preference.off_plan(plan, ours, cid))
         plans = ally.plans((*ours, cid))
         # A flex card or a lane swap plays the champion in the plan's lane, not its usual one.
         flex_lane = (option or {}).get("flexRole") if (option or {}).get("optionalFlex") else None

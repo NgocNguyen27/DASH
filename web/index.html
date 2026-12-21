@@ -73,6 +73,12 @@
         <h2 id="seriesGamesTitle" tabindex="-1">Games</h2>
         <nav id="seriesGames" aria-label="Games in series"></nav>
       </section>
+      <section class="card sidebar-preferences" aria-labelledby="preferencesTitle">
+        <h2 id="preferencesTitle">Composition preferences</h2>
+        <label class="preference-field" for="preferredComposition">Composition</label>
+        <select id="preferredComposition" aria-describedby="preferenceStatus"><option value="">None</option></select>
+        <div id="preferenceStatus" class="preference-status" aria-live="polite"></div>
+      </section>
       <div class="sidebar-dock">
         <nav id="draftTools" class="sidebar-tools" aria-label="Draft tools">
           <button type="button" class="button dock-button" data-tool="0" aria-label="Branches"><span class="dock-icon branch-icon" aria-hidden="true"></span><span class="dock-label">Branches</span></button>

@@ -82,10 +82,11 @@ function cardReason(label, text, context = false) {
     + (context ? ' <span class="rec-context">(context)</span>' : '') + '</span>';
 }
 
-// The three strongest champion-specific reasons, then two lines kept when they rank lower: a lane swap the
-// pick also allows (its trade-offs are listed on the card) and the player line (who plays the champion
-// matters to a coach even though it is not a ranking term). The draft forecast comes last.
-const KEPT_LINES = ["Swap option", "Player pool"];
+// The three strongest champion-specific reasons, then lines kept when they rank lower: what the pick adds to
+// the coach's preferred composition, a lane swap the pick also allows (its trade-offs are listed on the
+// card) and the player line (who plays the champion matters to a coach even though it is not a ranking
+// term). The draft forecast comes last.
+const KEPT_LINES = ["Preferred plan", "Swap option", "Player pool"];
 
 function cardStrengths(strengths) {
   const forecast = strengths.find(item => item.label === "Draft forecast");
@@ -485,6 +486,12 @@ export function showRecommendation(index, opponent = false) {
       row.rotationPoints - (row.signalPoints ?? 0) - (row.package?.points ?? 0) - (row.contextPoints ?? 0) - (row.demandPoints ?? 0),
       row.responseEvidence ? "Replies weighted by draft order and the selected historical evidence."
       : "Simulated reply and follow-up. The search favors strong opposing answers. This is one possible line.") : "")
+    + (row.preferenceNeeds?.length ? line("Preferred composition", row.preferencePoints, row.kind === "ban"
+      ? "Removes " + row.preferenceNeeds.join(" and ") + ", which breaks " + ui.result.state.config.preferredComposition
+        + ". Set in Composition preferences: +0.6 for a ban that protects the plan, +0.15 more when it covers two threats."
+      : "Adds " + row.preferenceNeeds.join(" and ") + " for " + ui.result.state.config.preferredComposition
+        + ". Set in Composition preferences: +1.0 for a core piece of the plan, +0.5 for a supporting piece,"
+        + " +0.25 for each further piece.") : "")
     + line("Recommendation points", row.rankScore);
   const draftDrivers = row.swingDrivers.map(item => ({...item, detail: "Change in this factor after projecting the rest of the draft."}));
   const moves = list => list.map(m => titleCase(m.side) + " " + m.kind + " " + champName(m.id)).join(" → ");

@@ -21,7 +21,8 @@ def opponent_view(state):
     return {
         **state,
         "config": {**config, "team": config["opponent"], "opponent": config["team"],
-                   "side": other(config["side"]), "comfort": [], "plannedPick": ""},
+                   "side": other(config["side"]), "comfort": [], "plannedPick": "",
+                   "preferredComposition": ""},
         "games": [{**game, "side": other(game["side"]),
                    "winner": "them" if game["winner"] == "us" else "us"} for game in state["games"]],
     }

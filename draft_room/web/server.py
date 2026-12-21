@@ -44,8 +44,8 @@ ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javasc
           "/series.mjs": ("series.mjs", "text/javascript"),
           "/styles.css": ("styles.css", "text/css"),
           **{f"/draft/{name}.mjs": (f"draft/{name}.mjs", "text/javascript")
-             for name in ("board", "coaching", "macro", "opinion", "recommendations", "result", "rift", "settings", "shared",
-                          "tour")},
+             for name in ("board", "coaching", "macro", "opinion", "preferences", "recommendations", "result",
+                          "rift", "settings", "shared", "tour")},
           **{f"/roles/{role.lower()}.png": (f"roles/{role.lower()}.png", "image/png") for role in ROLES}}
 
 

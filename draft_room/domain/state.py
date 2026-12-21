@@ -9,6 +9,9 @@ CHOICES = {"side": SIDES, "order": ("first", "second")}
 # A is the team with first selection order, independently of map side.
 PHASES = (("ban", "ABABAB"), ("pick", "ABBAAB"), ("ban", "BABA"), ("pick", "BAAB"))
 ACTIONS = [(phase + 1, kind, order) for phase, (kind, sides) in enumerate(PHASES) for order in sides]
+# Team plans a coach can ask the engine to draft toward, for one game at a time.
+COMPOSITION_PLANS = ("Protect the carry", "Coordinated dive", "Siege and zone", "Side-lane pressure",
+                     "Front to back", "Catch and convert")
 
 
 def default_state():
@@ -18,7 +21,7 @@ def default_state():
                        "rotation": True, "responses": True, "playerPools": True, "hybrid": True,
                        "executionRanking": False, "contextual": True, "banImpact": False,
                        "expanded": True, "rerank": True, "phaseWeights": True, "packages": False,
-                       "strategyMode": ""},
+                       "strategyMode": "", "preferredComposition": ""},
             "actions": [], "games": [], "choice": None}
 
 
@@ -162,6 +165,10 @@ def _clean_config(raw, catalog):
     if not isinstance(planned, str) or (planned and planned not in catalog.by_id):
         raise ValueError("Choose a valid planned pick.")
     config["plannedPick"] = planned
+    preferred = raw.get("preferredComposition", "")
+    if preferred not in ("", *COMPOSITION_PLANS):
+        raise ValueError("Choose a supported composition.")
+    config["preferredComposition"] = preferred
     for field in ("comfort", "disabled"):
         values = raw.get(field, [])
         if not isinstance(values, list) or any(not isinstance(v, str) or v not in catalog.by_id for v in values):
@@ -309,10 +316,13 @@ def transition(state, operation, catalog):
         state["games"].append({"actions": state["actions"], "side": current["side"], "first": current["first"], "winner": winner})
         state["actions"] = []
         state["choice"] = None
+        # The preferred composition is a plan for one game.
+        current["preferredComposition"] = ""
     elif kind == "new-game":
         state["actions"] = []
     elif kind == "new-series":
         state.update(actions=[], games=[], choice=None)
+        state["config"]["preferredComposition"] = ""
     elif kind != "inspect":
         raise ValueError("Unknown draft operation.")
     return state
@@ -321,4 +331,4 @@ def transition(state, operation, catalog):
 def view(state, catalog=None):
     return {"state": state, "order": schedule(state["config"]["first"]), "next": next_move(state),
             "blocked": blocked(state, catalog), "wins": wins(state), "finished": finished(state),
-            "choiceTurn": choice_turn(state)}
+            "choiceTurn": choice_turn(state), "compositionPlans": list(COMPOSITION_PLANS)}

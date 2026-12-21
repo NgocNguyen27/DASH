@@ -8,6 +8,7 @@ from itertools import islice
 from draft_room.analysis.coaching import live_plans, opponent_view, predictions, previews
 from draft_room.analysis.draft_score import balance, draft_factors, factor_drivers, pick_rate, role_assignments, role_coverage
 from draft_room.analysis.draft_strategy import DraftStrategy, RolePlans, composition_profile, low_support_detail
+from draft_room.analysis import preference
 from draft_room.analysis.duo_priority import DuoPlanner
 from draft_room.analysis.execution import projected_read
 from draft_room.analysis.fearless_strategy import evaluate_fearless, future_games
@@ -464,6 +465,13 @@ def recommendation_tagline(row, scouting, home, enemy, config, catalog):
         return "Check the lane assignments before locking this in."
     if row.get("optionalFlex"):
         return f"Keeps {team}'s lane assignments flexible."
+    if pick and row.get("preferenceNeeds"):
+        # The coach asked for this plan; say so first when the pick builds it.
+        return f"Builds {config['preferredComposition']}: adds {row['preferenceNeeds'][0]}."
+    if not pick and row.get("preferenceNeeds"):
+        return f"Clears the way for {config['preferredComposition']}: removes {row['preferenceNeeds'][0]}."
+    if row.get("offPlanBest"):
+        return f"The engine's top {row['kind']} without {config['preferredComposition']}."
     if pick:
         matchups = [entry for entry in row["stageReasons"] if entry.get("rival") and entry["points"] >= .12]
         if matchups:
@@ -669,6 +677,17 @@ def recommendation_candidates(state, prefix, catalog, home, enemy, order, slot, 
             extra = next(iter(ranked(*arguments, **settings, include_all=True, only=focus)), None)
         if extra is not None:
             rows.append(extra)
+    # The coach's preferred composition for this game: picks that fill its open pieces earn rank points.
+    # Bans that remove a champion breaking the plan earn smaller points the same way.
+    if plan := config.get("preferredComposition", ""):
+        pick = turn["kind"] == "pick"
+        for row in (*rows, *candidates):
+            if pick:
+                pieces = preference.filled(plan, allies, row["id"])
+                row["preferencePoints"], row["preferenceNeeds"] = preference.points(plan, pieces), pieces
+            else:
+                pieces = preference.threats(plan, row["id"])
+                row["preferencePoints"], row["preferenceNeeds"] = preference.threat_points(pieces), pieces
     chances = {}
     if scouting and turn["kind"] == "pick":
         chances = opponent_pick_chances(prefix, catalog, home, enemy, slot, projection_cache)
@@ -719,7 +738,7 @@ def rank_option(row, slate, projection):
             "scoutRankPoints": scout, "stageRankPoints": stage, "duoRankPoints": duo,
             "strategyRankPoints": strategy, "finalWeights": weights,
             "rankScore": round(round(total + stage + duo + strategy + later_points, 3)
-                               + row.get("rotationPoints", 0.), 3),
+                               + row.get("rotationPoints", 0.) + row.get("preferencePoints", 0.), 3),
             "pickStage": slate.stage, "rankWeights": policy, "rankTuned": slate.tuned,
             "shortlistScale": SHORTLIST_SCALE}
 
@@ -732,7 +751,7 @@ def rank_recommendations(slate, catalog, project, *, shortlist_size=SHORTLIST_SI
     # Preserve the original order on ties, exactly as in the paired replay.
     if any("rotationPoints" in row for row in options):
         options.sort(key=lambda row: (row["draftDelta"] is None, -row["rankScore"]))
-    shown = options[:3]
+    shown = plan_cards(options)
     shown_ids = {row["id"] for row in shown}
     for _, row, detail in slate.flexes:
         cid = row["id"]
@@ -766,6 +785,37 @@ def keep_focus(rows, size, focus):
         return size
     rows.insert(size, rows.pop(index))
     return size + 1
+
+
+def keep_builders(rows, size, pool, open_needs):
+    """Make sure each open piece of the preferred composition has its best candidate from `pool` (in pool order)
+    in the scored shortlist, even when the draft forecast would leave it out. Returns the new shortlist size."""
+    for need in open_needs:
+        if any(need in (row.get("preferenceNeeds") or ()) for row in rows[:size]):
+            continue
+        best = next((row for row in pool if need in (row.get("preferenceNeeds") or ())), None)
+        if best is None:
+            continue
+        if best in rows:
+            rows.remove(best)
+        rows.insert(size, best)
+        size += 1
+    return size
+
+
+def plan_cards(options, size=3):
+    """With a preferred composition, the main cards always include the best pick that builds it and the
+    engine's best pick without the preference; the rest follow the ranking. Cards keep the ranking order."""
+    builders = [row for row in options if row.get("preferencePoints")]
+    if not builders:
+        return options[:size]
+    unsteered = max(options, key=lambda row: (row["rankScore"] - row.get("preferencePoints", 0.),
+                                              -options.index(row)))
+    required = [builders[0]] + ([unsteered] if unsteered is not builders[0] else [])
+    chosen = required + [row for row in options if row not in required][:size - len(required)]
+    if not unsteered.get("preferencePoints"):
+        unsteered["offPlanBest"] = True
+    return sorted(chosen, key=options.index)
 
 
 def score_options(state, catalog, home, enemy, current, matchup, scouting, policies, role_data=None,
@@ -811,6 +861,10 @@ def score_options(state, catalog, home, enemy, current, matchup, scouting, polic
                                       focus=focus)
     future = future_games(state)
     shortlist_size = keep_focus(slate.rows, shortlist_size, focus)
+    plan = config.get("preferredComposition", "")
+    plan_needs = ((preference.needs_by_weight(plan, team_picks(prefix, config["side"])) if next_us["kind"] == "pick"
+                   else preference.threat_labels(plan)) if plan else [])
+    shortlist_size = keep_builders(slate.rows, shortlist_size, slate.rows, plan_needs)
 
     # Options are projected from `prefix`, which holds the forecast opponent moves before our turn. Measure their
     # draft edge and Fearless effects against the same prefix, not the greedy line behind the board's score.
@@ -830,6 +884,7 @@ def score_options(state, catalog, home, enemy, current, matchup, scouting, polic
             if focus is not None and not any(row["id"] == focus for row in slate.rows):
                 slate.rows.extend(row for row in roots_before if row["id"] == focus)
                 shortlist_size = len(slate.rows)
+            shortlist_size = keep_builders(slate.rows, shortlist_size, roots_before, plan_needs)
         roots = slate.rows[:shortlist_size]
         allied_hybrid = bool(config.get("hybrid") and responses and responses["poolSide"] == config["side"])
         use_composition = allied_hybrid and config.get("executionRanking", False)
@@ -1019,6 +1074,7 @@ def analyze(state, catalog, db_path, model=None, scouting_data=None, policies=No
             "nextOpponent": next_opponent, "opponentRecommendations": opponent_options, "draftScore": score,
             "lanes": lanes, "compPlans": {side: composition_profile(ours), their_side: composition_profile(theirs)},
             "macroStrategy": macro,
+            "preference": preference.status(config.get("preferredComposition", ""), ours),
             "composition": composition, "gaps": [row["label"] for row in composition if not row["covered"]],
             "openRoles": [role for role in ROLES if role not in open_roles],
             "sample": {"ourGames": home["games"], "opponentGames": enemy["games"],
