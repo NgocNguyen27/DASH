@@ -128,6 +128,20 @@ class ReadTests(unittest.TestCase):
         read = self.read(self.option(strategyReasons=[dodge]))
         self.assertEqual(read["strengths"][0]["label"], "Lane swap")
         self.assertIn("dodging Sion", read["strengths"][0]["text"])
+        self.assertNotIn("Untested swap", [row["label"] for row in read["risks"]])
+        untested = self.read(self.option(strategyReasons=[{**dodge, "unplayed": "Cloud9 hasn't played Jayce Mid."}]))
+        self.assertIn(("Untested swap", "Cloud9 hasn't played Jayce Mid."),
+                      [(row["label"], row["text"]) for row in untested["risks"]])
+        # A main card that keeps the champion in its usual lane offers the swap as another plan, not its lead.
+        main = self.read(self.option(primaryLane="Mid", strategyReasons=[
+            {**dodge, "role": "Top", "unplayed": "Cloud9 hasn't played Jayce Mid."}]))
+        self.assertNotIn("Lane swap", [row["label"] for row in main["strengths"]])
+        swap = next(row for row in main["strengths"] if row["label"] == "Swap option")
+        self.assertEqual(swap["text"], dodge["summary"])
+        # The swap's risk is listed, but the verdict is about the usual lane.
+        self.assertIn("Untested swap", [row["label"] for row in main["risks"]])
+        plain = self.read(self.option(primaryLane="Mid", strategyReasons=[{**dodge, "role": "Top"}]))
+        self.assertEqual(main["verdict"], plain["verdict"])
         flex = self.read(self.option(optionalFlex="Play Ahri Bot. Their usual lane is Mid."))
         self.assertEqual(flex["strengths"][0]["label"], "Flex plan")
 

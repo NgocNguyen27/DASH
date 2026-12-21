@@ -206,6 +206,7 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
     gap = round(best["rankScore"] - option["rankScore"], 3) if option and best else 0.0
     their_lanes = rival.tags(theirs)
     strengths, risks = [], []
+    swap_risk = None
 
     def add(rows, label, text, weight=1, points=0.0):
         if text and not any(row["text"] == text for row in rows):
@@ -248,8 +249,16 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
         # list even though the ranking gives it no points; a plain flex card leads with its plan.
         dodge = next((entry for entry in option.get("strategyReasons") or []
                       if entry["label"] == "Flex away from counter"), None)
-        if dodge:
+        lane = option.get("primaryLane")
+        if dodge and (option.get("optionalFlex") or not lane or lane == dodge.get("role")):
             add(strengths, "Lane swap", dodge["summary"], points=LEAD)
+            # The swap may use a lane pros play but this team has not; that is its cost.
+            add(risks, "Untested swap", dodge.get("unplayed"))
+        elif dodge:
+            # The card plays the champion in its usual lane; the swap is another plan for the same pick, and
+            # its risk is added after the verdict, which is about the usual lane.
+            add(strengths, "Swap option", dodge["summary"], points=contribution.get(dodge["summary"], 0.0))
+            swap_risk = dodge.get("unplayed")
         elif option.get("optionalFlex"):
             add(strengths, "Flex plan", option["optionalFlex"], points=LEAD)
         verb = "pick" if kind == "pick" else "ban"
@@ -336,6 +345,7 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
                 "A ban takes it from both teams.")
 
     verdict = judge(kind, rank, gap, option, risks, settings["team"])
+    add(risks, "Untested swap", swap_risk)
     if verdict["level"] == "flex" and any(row["label"] == "Lane swap" for row in strengths):
         verdict = {**verdict, "label": "Lane swap", "text": "Swaps lanes to dodge a revealed counter."}
     alternatives = [{"id": row["id"], "tagline": row.get("tagline", ""), "draftDelta": row.get("draftDelta"),

@@ -82,14 +82,19 @@ function cardReason(label, text, context = false) {
     + (context ? ' <span class="rec-context">(context)</span>' : '') + '</span>';
 }
 
-// The three strongest champion-specific reasons, the player line when it ranks lower (who plays the champion
-// matters to a coach even though it is not a ranking term), and the draft forecast last.
+// The three strongest champion-specific reasons, then two lines kept when they rank lower: a lane swap the
+// pick also allows (its trade-offs are listed on the card) and the player line (who plays the champion
+// matters to a coach even though it is not a ranking term). The draft forecast comes last.
+const KEPT_LINES = ["Swap option", "Player pool"];
+
 function cardStrengths(strengths) {
   const forecast = strengths.find(item => item.label === "Draft forecast");
   const reasons = strengths.filter(item => item !== forecast);
   const top = reasons.slice(0, 3);
-  const player = reasons.find(item => item.label === "Player pool");
-  if (player && !top.includes(player)) top.push(player);
+  for (const label of KEPT_LINES) {
+    const kept = reasons.find(item => item.label === label);
+    if (kept && !top.includes(kept)) top.push(kept);
+  }
   return forecast ? [...top, forecast] : top;
 }
 

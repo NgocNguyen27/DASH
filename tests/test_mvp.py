@@ -336,6 +336,7 @@ class DraftTest(unittest.TestCase):
         strategy = DraftStrategy(self.catalog, evidence, config, ["Cassiopeia"], ["Leblanc"], {"Vex"})
         rows = {row["label"]: row for row in strategy.pick("Vex")}
         self.assertIn("move Cassiopeia Bot", rows["Flex away from counter"]["detail"])
+        self.assertEqual(rows["Flex away from counter"]["unplayed"], "")
         self.assertIn("7/8", rows["Holds lane alone"]["detail"])
         strategy = DraftStrategy(self.catalog, evidence, config, [], ["Ornn"], {"Cassiopeia", "Leblanc", "Orianna"})
         self.assertEqual({row["label"] for row in strategy.ban("Leblanc")},
@@ -343,6 +344,23 @@ class DraftTest(unittest.TestCase):
         self.assertIn("Hypercarry + four protectors", composition_profile(["Jinx", "Lulu", "Ivern", "Shen", "Karma"]))
         plans = RolePlans(self.catalog, evidence, config["team"], "")
         self.assertEqual(plans.tags(["Cassiopeia"])["Cassiopeia"]["flex"], ["Bot"])
+
+    def test_lane_swap_may_use_a_pro_lane_the_team_has_not_played(self):
+        config = default_state()["config"]
+        # Cloud9 has only played Cassiopeia Mid, and Bot is a rare pro lane (3 of 75 games).
+        evidence = {
+            "archive": {"Cassiopeia": {"Mid": 72, "Bot": 3}, "Leblanc": {"Mid": 29}, "Vex": {"Mid": 8}},
+            "teams": {"cloud9 kia": {"Cassiopeia": {"Mid": 6}}},
+            "lane": {"Mid|Cassiopeia|Leblanc": (-3000, 6)},
+        }
+        strategy = DraftStrategy(self.catalog, evidence, config, ["Cassiopeia"], ["Leblanc"], {"Vex"})
+        # The team's own lane plans still keep Cassiopeia Mid only.
+        self.assertEqual(strategy.ally_tags["Cassiopeia"]["flex"], [])
+        swap = next(row for row in strategy.pick("Vex") if row["label"] == "Flex away from counter")
+        self.assertIn("move Cassiopeia Bot", swap["detail"])
+        self.assertEqual(swap["unplayed"], "Cloud9 Kia hasn't played Cassiopeia Bot in GRID games.")
+        self.assertNotIn("hasn't played", swap["summary"])
+        self.assertLess(swap["points"], .25)
 
     def test_api_key_uses_openai_only_for_enabled_strategy_questions(self):
         key = "sk-synthetic-draft-fixture"

@@ -22,11 +22,14 @@ def lane_order(role):
 
 
 class RolePlans:
-    def __init__(self, catalog, data, team, patch):
+    def __init__(self, catalog, data, team, patch, *, team_lanes=True):
         self.catalog = catalog
         self.archive = data.get("archive", {})
         self.team = data.get("teams", {}).get(team.casefold(), {})
         self.patch = data.get("patches", {}).get(patch.replace("26.", "16.", 1), {})
+        # With team_lanes, a champion the team plays often keeps only the lanes the team has used (or a
+        # common pro lane). Without it, every lane pros play counts, for ideas such as lane swaps.
+        self.team_lanes = team_lanes
         self.weights = {}
         self.cache = {}
 
@@ -40,7 +43,7 @@ class RolePlans:
         if total >= 4:
             primary = max(archive, key=archive.get)
             eligible = {role for role, n in archive.items() if n >= 2 and n / total >= .02}
-            if sum(team.values()) >= 5:
+            if self.team_lanes and sum(team.values()) >= 5:
                 eligible = {role for role in eligible if team.get(role) or archive[role] / total >= .08}
             eligible.update(role for role, n in team.items() if n >= 2 or (n and archive.get(role, 0) >= 2))
             eligible.add(primary)
@@ -113,7 +116,11 @@ class DraftStrategy:
         patch = config.get("patch", "")
         self.ally = RolePlans(catalog, data, config["team"], patch)
         self.enemy = RolePlans(catalog, data, config["opponent"], patch)
+        self.team_name = config["team"]
+        # Lane swaps may use a lane pros play that this team has not; the swap text then says so.
+        self.swaps = RolePlans(catalog, data, config["team"], patch, team_lanes=False)
         self.ally_tags = self.ally.tags(ours)
+        self.swap_tags = self.swaps.tags(ours)
         self.enemy_tags = self.enemy.tags(theirs)
         self.enemy_plans = self.enemy.plans(theirs)
         ally_plans = self.ally.plans(ours)
@@ -150,22 +157,9 @@ class DraftStrategy:
     def name(self, cid):
         return self.catalog.name(cid)
 
-    def pick(self, cid):
-        plans = self.ally.plans((*self.ours, cid))
-        if not plans:
-            return []
-        preferred = plans[0][cid]
-        flex = [role for role in ROLES if role != preferred and any(p[cid] == role for p in plans)]
-        results = []
-        if flex:
-            counts = self.ally.archive.get(cid, {})
-            detail = f"Projects {self.name(cid)} to {preferred}, with {' / '.join(flex)} available."
-            samples = ", ".join(f"{role} {counts[role]}" for role in [preferred, *flex] if counts.get(role))
-            if samples:
-                detail += f" Inferred GRID role counts · {samples}."
-            points = .14 if all(counts.get(role, 0) >= 2 for role in [preferred, *flex]) else 0.0
-            results.append(reason("Flex lanes", detail, points, detail))
-
+    def lane_swap(self, cid):
+        """The best swap that puts `cid` in a locked ally's lane and moves that ally away from a revealed
+        counter. Any lane pros play counts; one this team has not played carries a warning."""
         pivots = []
         for ally, tag in self.ally_tags.items():
             old = tag["role"]
@@ -174,9 +168,9 @@ class DraftStrategy:
             threat, n, counter = self.revealed_counter(ally, old)
             if threat > -220:
                 continue
-            for plan in plans:
+            for plan in self.swaps.plans((*self.ours, cid)):
                 new = plan[ally]
-                if plan[cid] != old or new == old or new not in tag["flex"]:
+                if plan[cid] != old or new == old or new not in self.swap_tags[ally]["flex"]:
                     continue
                 if self.primary_only and any(plan[c] != self.ally_plan[c] for c in self.ours if c != ally):
                     continue
@@ -193,9 +187,35 @@ class DraftStrategy:
                 if not replacement_n:
                     detail += " The replacement matchup has limited GRID evidence."
                     summary += f" Little GRID data on {self.name(cid)} into {self.name(counter)}."
-                pivots.append({**reason("Flex away from counter", detail, points, summary), "role": old})
-        if pivots:
-            results.insert(0, max(pivots, key=lambda row: row["points"]))
+                # A lane pros play but this team has not is still worth showing, with the risk stated and
+                # a little less weight than a swap the team has practised.
+                unplayed = [f"{self.name(champ)} {lane}" for champ, lane in ((ally, new), (cid, old))
+                            if lane not in self.ally.roles(champ)]
+                warning = f"{self.team_name} hasn't played {' or '.join(unplayed)} in GRID games." if unplayed else ""
+                if unplayed:
+                    points -= .1
+                    detail += " " + warning
+                pivots.append({**reason("Flex away from counter", detail, points, summary), "role": old,
+                               "unplayed": warning})
+        return max(pivots, key=lambda row: row["points"], default=None)
+
+    def pick(self, cid):
+        plans = self.ally.plans((*self.ours, cid))
+        swap = self.lane_swap(cid)
+        if not plans:
+            # The team's usual lanes cannot seat it, but a lane swap still may.
+            return [swap] if swap else []
+        preferred = plans[0][cid]
+        flex = [role for role in ROLES if role != preferred and any(p[cid] == role for p in plans)]
+        results = [swap] if swap else []
+        if flex:
+            counts = self.ally.archive.get(cid, {})
+            detail = f"Projects {self.name(cid)} to {preferred}, with {' / '.join(flex)} available."
+            samples = ", ".join(f"{role} {counts[role]}" for role in [preferred, *flex] if counts.get(role))
+            if samples:
+                detail += f" Inferred GRID role counts · {samples}."
+            points = .14 if all(counts.get(role, 0) >= 2 for role in [preferred, *flex]) else 0.0
+            results.append(reason("Flex lanes", detail, points, detail))
 
         main_role = self.usual_role(cid) if self.primary_only else preferred
         revealed = main_role in self.enemy_plan.values() if self.primary_only else self.theirs_with_role(main_role)

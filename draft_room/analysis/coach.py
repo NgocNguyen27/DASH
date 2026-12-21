@@ -195,13 +195,20 @@ def recommendation_priority(row):
                               + row["duoPoints"] + row.get("strategyPoints", 0))
 
 
+def untested_swap(row):
+    """Whether the row's lane swap uses a lane the team has not played."""
+    return any(entry.get("unplayed") for entry in row.get("strategyReasons") or []
+               if entry["label"] == "Flex away from counter")
+
+
 def flex_candidates(rows):
     alternatives = []
     for row in rows:
         if option := row["flexPlan"]:
             priority, detail = option
             alternatives.append((priority, row, detail))
-    return sorted(alternatives, key=lambda item: -item[0])
+    # A swap the team has played comes before one it has not; otherwise keep the ranking order.
+    return sorted(alternatives, key=lambda item: (-item[0], untested_swap(item[1])))
 
 
 def legal_choices(state, catalog):
