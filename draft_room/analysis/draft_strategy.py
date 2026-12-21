@@ -123,6 +123,8 @@ class DraftStrategy:
         self.planned = config.get("plannedPick")
         self.pool_by_role = {role: [cid for cid in available if self.enemy.team.get(cid, {}).get(role, 0) >= 2]
                              for role in ROLES}
+        # The lane each flex plan puts its champion in, for reads that check that lane's matchups and player.
+        self.flex_roles = {}
 
     def usual_role(self, cid):
         return self.ally_plan.get(cid) or self.ally.primary(cid)
@@ -186,9 +188,12 @@ class DraftStrategy:
                 detail = (f"Put {self.name(cid)} {old} and move {self.name(ally)} {new} to dodge "
                           f"{self.name(counter)}. {self.name(ally)} averaged {threat:+.0f} gold at 15 in "
                           f"{n} inferred {old} matchups.")
+                summary = (f"{self.name(cid)} takes {old} and {self.name(ally)} moves {new}, dodging "
+                           f"{self.name(counter)} ({self.name(ally)} {threat:+.0f} gold at 15 in {n} {old} games).")
                 if not replacement_n:
                     detail += " The replacement matchup has limited GRID evidence."
-                pivots.append(reason("Flex away from counter", detail, points, detail))
+                    summary += f" Little GRID data on {self.name(cid)} into {self.name(counter)}."
+                pivots.append({**reason("Flex away from counter", detail, points, summary), "role": old})
         if pivots:
             results.insert(0, max(pivots, key=lambda row: row["points"]))
 
@@ -219,23 +224,18 @@ class DraftStrategy:
             return None
         pivot = next((row for row in reasons if row["label"] == "Flex away from counter"), None)
         if pivot:
+            self.flex_roles[cid] = pivot["role"]
             return 2, pivot["summary"]
         for plan in self.ally.plans((*self.ours, cid)):
-            moves = [champ for champ in self.ours if plan[champ] != self.ally_plan[champ]]
-            if not moves and plan[cid] == usual:
+            role = plan[cid]
+            # Without a counter to dodge, moving a locked champion has no stated benefit; only the dodge
+            # above may move one. Offer the champion in another lane it has played instead.
+            if role == usual or any(plan[champ] != self.ally_plan[champ] for champ in self.ours):
                 continue
-            # An optional flex can move one champion. Avoid plans that require a
-            # chain of speculative role changes.
-            if len(moves) > 1 or not all(self.ally.archive.get(champ, {}).get(plan[champ], 0) >= 2
-                                        for champ in (*moves, cid) if champ in moves or plan[cid] != usual):
+            if self.ally.archive.get(cid, {}).get(role, 0) < 2:
                 continue
-            detail = f"Play {self.name(cid)} {plan[cid]}."
-            if moves:
-                ally = moves[0]
-                detail += f" Move {self.name(ally)} from {self.ally_plan[ally]} to {plan[ally]}."
-            else:
-                detail += f" Their usual lane is {usual}."
-            return int(not self.primary_fits(cid)), detail
+            self.flex_roles[cid] = role
+            return int(not self.primary_fits(cid)), f"Play {self.name(cid)} {role}. Their usual lane is {usual}."
         return None
 
     def theirs_with_role(self, role):

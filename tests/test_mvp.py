@@ -174,8 +174,9 @@ class DraftTest(unittest.TestCase):
             transition(state, {"type": "apply", "id": cid}, self.catalog)
         with patch("draft_room.analysis.coach.projected_factors", return_value=({"Composition": 0.0}, True, {})):
             baseline = self.app.full_state(state)["analysis"]["recommendations"]
-        self.assertEqual(len(baseline), 4)
-        self.assertTrue(all(row["primaryLane"] != "Mid" for row in baseline[:3]))
+        # Without a lane swap or a draft edge over the main cards, the optional flex slot stays empty.
+        self.assertEqual(len(baseline), 3)
+        self.assertTrue(all(row["primaryLane"] != "Mid" for row in baseline))
 
         def projection(prefix, *_):
             moves = prefix["actions"]
@@ -255,7 +256,10 @@ class DraftTest(unittest.TestCase):
                 if kind == "pick":
                     self.app.analysis_executor.submit.assert_not_called()
                     shown = live + analysis["opponentRecommendations"]
-                    self.assertEqual(projections.call_count, len(shown))
+                    # Only shown cards are projected, plus at most one flex candidate per panel that the
+                    # draft-edge test then drops.
+                    self.assertLessEqual(len(shown), projections.call_count)
+                    self.assertLessEqual(projections.call_count, len(shown) + 2)
                     self.assertTrue(all(row["projectedScore"] for row in shown))
                 home, enemy = analytics_history(state, self.catalog, self.app.grid_path)
                 scouting = Scouting(self.app.scouting, state["config"], self.catalog)
@@ -267,8 +271,9 @@ class DraftTest(unittest.TestCase):
                 self.assertEqual([(row["id"], row["rankScore"], row.get("optionalFlex")) for row in live],
                                  [(row["id"], row["rankScore"], row.get("optionalFlex")) for row in replay])
                 if kind == "pick":
-                    self.assertEqual(replay[-1]["id"], "Cassiopeia")
-                    self.assertIn("Cassiopeia Bot", replay[-1]["optionalFlex"])
+                    # Cassiopeia Bot is a plain off-lane flex with no draft edge here: live and replay both
+                    # leave the optional slot empty.
+                    self.assertFalse(any(row.get("optionalFlex") for row in replay))
 
     def test_parallel_scoring_and_worker_failure_match_serial_results(self):
         state = default_state()

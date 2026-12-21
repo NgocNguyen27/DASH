@@ -31,6 +31,8 @@ from draft_room.grid.history import analytics_history
 
 FLEX_REASON_LABELS = {"Flex lanes", "Flex away from counter"}
 SHOWN_DENIALS = 2
+# Projected win-chance points a plain flex must add over the best main card to earn the optional slot.
+FLEX_EDGE = .5
 # Weight the greedy line most heavily and vary a few absolute draft slots to
 # represent uncertainty when two candidates are close.
 PROJECTION_LINES = ((None, .6), (1, .2), (3, .2))
@@ -177,6 +179,7 @@ def ranked(kind, choices, ours, theirs, home, enemy, comfort, catalog, limit=3, 
                                "duoReasons": duo_reasons, "duoPoints": duo_points,
                                "strategyReasons": strategy_reasons, "strategyPoints": strategy_points,
                                "primaryFit": primary_fit, "flexPlan": flex_plan,
+                               "flexRole": strategy.flex_roles.get(cid) if flex_plan else None,
                                "primaryLane": primary_lane if primary_fit else None,
                                "roleConflict": bool(recovery),
                                "shortlistReasons": [row for row in shortlist if row["points"]],
@@ -735,6 +738,20 @@ def rank_recommendations(slate, catalog, project, *, shortlist_size=SHORTLIST_SI
     return options, shown
 
 
+def worth_flex(row, shown):
+    """Keep the optional flex card for a lane swap that dodges a revealed counter, or when its projected
+    draft edge clearly beats every main card. Otherwise "play it in another lane" is noise."""
+    if (row.get("flexPlan") or (0,))[0] == 2:
+        return True
+    edges = [other["draftDelta"] for other in shown if other is not row and other["draftDelta"] is not None]
+    return row["draftDelta"] is not None and bool(edges) and row["draftDelta"] >= max(edges) + FLEX_EDGE
+
+
+def trim_flex(shown):
+    """Drop an optional flex card that has not earned its slot. Call once draft edges are known."""
+    return [row for row in shown if not row.get("optionalFlex") or worth_flex(row, shown)]
+
+
 def keep_focus(rows, size, focus):
     """Move the asked-about champion into the scored shortlist. Returns the new shortlist size."""
     index = next((i for i, row in enumerate(rows) if row["id"] == focus), None)
@@ -866,6 +883,7 @@ def score_options(state, catalog, home, enemy, current, matchup, scouting, polic
         options, shown = rank_recommendations(slate, catalog, lambda _: (None, None, [], []),
                                               shortlist_size=shortlist_size)
         shown = [rank_option(row, slate, project(row["id"])) for row in shown]
+    shown = trim_flex(shown)
     focused = None
     if focus is not None:
         position = next((i for i, row in enumerate(options) if row["id"] == focus), None)

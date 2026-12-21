@@ -122,10 +122,45 @@ class ReadTests(unittest.TestCase):
         self.assertNotIn("Win rate", [row["label"] for row in footnote["strengths"] + footnote["risks"]])
         self.assertIn("12/15", footnote["record"])
 
+    def test_a_lane_swap_leads_the_reasons(self):
+        dodge = {"label": "Flex away from counter", "points": 0.0,
+                 "summary": "Gnar takes Top and Jayce moves Mid, dodging Sion (Jayce -516 gold at 15 in 23 Top games)."}
+        read = self.read(self.option(strategyReasons=[dodge]))
+        self.assertEqual(read["strengths"][0]["label"], "Lane swap")
+        self.assertIn("dodging Sion", read["strengths"][0]["text"])
+        flex = self.read(self.option(optionalFlex="Play Ahri Bot. Their usual lane is Mid."))
+        self.assertEqual(flex["strengths"][0]["label"], "Flex plan")
+
     def test_weak_forecasts_are_not_reasons(self):
         read = self.read(self.option(contextRank=9, demandPoints=-.3))
         self.assertNotIn("Draft forecast", [row["label"] for row in read["strengths"]])
         self.assertIn("Rare at this slot", [row["label"] for row in read["risks"]])
+
+
+class FlexPlanTests(unittest.TestCase):
+    """A flex may move a locked champion only to dodge a revealed counter."""
+
+    def strategy(self, ours, theirs, lane=None):
+        from draft_room.analysis.draft_strategy import DraftStrategy
+        from draft_room.domain.champions import Catalog
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        evidence = {"archive": {"Jayce": {"Top": 30, "Mid": 10}, "Gnar": {"Top": 40}, "Sion": {"Top": 40}},
+                    "lane": lane or {}}
+        config = {**default_state()["config"], "team": "A", "opponent": "B"}
+        return DraftStrategy(Catalog(Path(folder.name) / "champions.json"), evidence, config, ours, theirs,
+                             {"Gnar"}, primary_only=True)
+
+    def test_no_unexplained_move_of_a_locked_champion(self):
+        strategy = self.strategy(["Jayce"], [])
+        self.assertIsNone(strategy.flex_plan("Gnar", strategy.pick("Gnar")))
+
+    def test_a_revealed_counter_offers_the_swap(self):
+        strategy = self.strategy(["Jayce"], ["Sion"], lane={"Top|" + ordered_pair("Jayce", "Sion"): (-4000, 8)})
+        reasons = strategy.pick("Gnar")
+        priority, text = strategy.flex_plan("Gnar", reasons)
+        self.assertEqual(priority, 2)
+        self.assertIn("Gnar takes Top and Jayce moves Mid, dodging Sion", text)
 
 
 class MatchupTests(unittest.TestCase):

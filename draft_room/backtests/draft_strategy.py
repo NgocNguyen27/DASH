@@ -10,7 +10,7 @@ from pathlib import Path
 
 from draft_room.analysis.coach import (
     FLEX_REASON_LABELS, legal_choices, project_option, projected_factors, rank_option, rank_recommendations, ranked,
-    recommendation_candidates, team_picks,
+    recommendation_candidates, team_picks, trim_flex,
 )
 from draft_room.analysis.draft_strategy import DraftStrategy
 from draft_room.analysis.duo_priority import DuoPlanner
@@ -165,7 +165,10 @@ def replay_projector(job, catalog, *, force=False):
 
 
 def replay_rank(job, catalog, *, shortlist_size=SHORTLIST_SIZE):
-    return rank_recommendations(job[-1], catalog, replay_projector(job, catalog), shortlist_size=shortlist_size)
+    options, shown = rank_recommendations(job[-1], catalog, replay_projector(job, catalog),
+                                          shortlist_size=shortlist_size)
+    # Same rule as the live cards: a flex card stays only for a lane swap or a clear draft edge.
+    return options, trim_flex(shown)
 
 
 def recorded_rank(actual, rows):

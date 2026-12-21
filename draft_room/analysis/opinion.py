@@ -22,6 +22,8 @@ CLOSE_GAP, WIDE_GAP = .35, 1.0
 # Options ranked this high stay playable even when the gap is wide.
 SHOWN, PLAYABLE_RANK = 3, 8
 RISK_LABELS = {"Lane risk", "Blind-pick risk", "Trade-off", "Unresolved roles"}
+# Sort key that puts a lane swap or a flex card's plan ahead of every scored reason.
+LEAD = 10.
 # Recommendation points a win record must add or cost before it reads as a reason rather than a footnote.
 WIN_MINIMUM = .05
 # A player needs this many recent appearances before an empty pool counts against a pick.
@@ -242,6 +244,14 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
             add(strengths, "Win rate", win["text"], points=win_points)
         elif win and not win["context"] and win_points <= -WIN_MINIMUM:
             add(risks, "Win rate", win["text"])
+        # A lane swap that dodges a revealed counter is the reason to look at a flex at all, so it leads the
+        # list even though the ranking gives it no points; a plain flex card leads with its plan.
+        dodge = next((entry for entry in option.get("strategyReasons") or []
+                      if entry["label"] == "Flex away from counter"), None)
+        if dodge:
+            add(strengths, "Lane swap", dodge["summary"], points=LEAD)
+        elif option.get("optionalFlex"):
+            add(strengths, "Flex plan", option["optionalFlex"], points=LEAD)
         verb = "pick" if kind == "pick" else "ban"
         # The draft-history forecast and slot demand are usually the largest ranking terms. One line
         # carries both, so champion-specific reasons still fit on the card.
@@ -274,7 +284,11 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
     fit = None
     if kind == "pick":
         plans = ally.plans((*ours, cid))
-        role = (option or {}).get("primaryLane") or likely_role(plans, cid)
+        # A flex card or a lane swap plays the champion in the plan's lane, not its usual one.
+        flex_lane = (option or {}).get("flexRole") if (option or {}).get("optionalFlex") else None
+        dodge_lane = next((entry.get("role") for entry in (option or {}).get("strategyReasons") or []
+                           if entry["label"] == "Flex away from counter"), None)
+        role = flex_lane or (option or {}).get("primaryLane") or dodge_lane or likely_role(plans, cid)
         if not plans:
             add(risks, "Role overlap", f"{name} does not fit the open lanes next to the current picks.", 3)
         matchups = lane_matchups(cid, role, theirs, their_lanes, scouting, catalog)
@@ -322,6 +336,8 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
                 "A ban takes it from both teams.")
 
     verdict = judge(kind, rank, gap, option, risks, settings["team"])
+    if verdict["level"] == "flex" and any(row["label"] == "Lane swap" for row in strengths):
+        verdict = {**verdict, "label": "Lane swap", "text": "Swaps lanes to dodge a revealed counter."}
     alternatives = [{"id": row["id"], "tagline": row.get("tagline", ""), "draftDelta": row.get("draftDelta"),
                      "flex": bool(row.get("optionalFlex"))} for row in others][:3]
     listed = {row["text"] for row in (*strengths, *risks)}
