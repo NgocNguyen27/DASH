@@ -10,8 +10,8 @@ const POSITIONS = {
   Top: {blue: [8, 31], red: [29, 8]},
   Jungle: {blue: [25, 53], red: [75, 47]},
   Mid: {blue: [42, 58], red: [58, 42]},
-  Bot: {blue: [69, 92], red: [92, 69]},
-  Support: {blue: [79, 89], red: [89, 79]},
+  Bot: {blue: [68, 92], red: [92, 60]},
+  Support: {blue: [80, 88], red: [88, 80]},
 };
 const HUBS = {Top: [11, 11], Mid: [50, 50], Bot: [89, 89]};
 const JUNGLES = {blue: {top: [22, 52], bot: [48, 80]}, red: {top: [52, 20], bot: [78, 48]}};
@@ -25,6 +25,7 @@ const LANE_PATHS = {
   Mid: "M27 73 L73 27",
   Bot: "M30 92 L85 92 Q92 92 92 85 L92 30",
 };
+const ENTRANCE = 2500; // Longer than the last pin's drop and impact ring.
 const RIVER_PATH = "M13 15 C24 26 34 36 50 50 S76 74 87 85";
 const VERDICT_TONE = {advantage: "gain", "lean-ahead": "gain", "lean-behind": "risk", disadvantage: "enemy"};
 
@@ -75,8 +76,8 @@ export function riftMarkup() {
         <g class="rift-routes"></g>
       </svg>
       <div class="rift-pins"></div>
-      <div class="rift-spots"></div>
     </div>
+    <div class="rift-plane rift-top"><div class="rift-spots"></div></div>
   </div>
   <div class="rift-legend" aria-hidden="true"></div>
   <div class="rift-popover" role="dialog" aria-modal="false" aria-labelledby="riftPopoverTitle" hidden></div>
@@ -168,6 +169,7 @@ export function mapImage() {
  * focus: "ours" | "theirs" | "both" | "none" decides which team's champions stand out.
  */
 export function renderRift(root, {entries, focus, laneVerdicts, ourSide, actions, tab}) {
+  if (stage.root !== root) resizing.observe(root);
   stage.root = root;
   closePopover();
   const scene = root.querySelector(".rift-scene");
@@ -183,8 +185,13 @@ export function renderRift(root, {entries, focus, laneVerdicts, ourSide, actions
   }
   // Team champions, ours highlighted.
   let index = 0;
-  root.querySelector(".rift-pins").innerHTML = [ourSide, other(ourSide)].map(side =>
+  const pins = [ourSide, other(ourSide)].map(side =>
     Object.entries(lineup(side, actions)).map(([role, id]) => pin(id, side, role, side === ourSide, index++)).join("")).join("");
+  // Keep the pins between tabs, so portraits never reload.
+  if (stage.pins !== pins) {
+    stage.pins = pins;
+    root.querySelector(".rift-pins").innerHTML = pins;
+  }
   // Lane colors for the lane tab, everything else neutral.
   for (const path of root.querySelectorAll(".rift-lane")) {
     path.dataset.tone = laneVerdicts?.[path.dataset.lane] ? VERDICT_TONE[laneVerdicts[path.dataset.lane]] || "quiet" : "";
@@ -207,6 +214,7 @@ export function renderRift(root, {entries, focus, laneVerdicts, ourSide, actions
   for (const element of root.querySelectorAll(".rift-pin, .rift-spot")) {
     for (const key of ["x", "y", "i"]) element.style.setProperty("--" + key, element.dataset[key]);
   }
+  arrangeSpots();
   root.querySelector(".rift-hint").hidden = !stage.entries.length;
   const {team, opponent} = ui.result.state.config;
   root.querySelector(".rift-legend").innerHTML = [[ourSide, team + " · us"], [other(ourSide), opponent]]
@@ -217,8 +225,79 @@ export function renderRift(root, {entries, focus, laneVerdicts, ourSide, actions
     scene.classList.remove("is-entering");
     void scene.offsetWidth;
     scene.classList.add("is-entering");
+    // Pins drawn later, for a changed lineup, must not drop in again.
+    window.clearTimeout(stage.entrance);
+    stage.entrance = window.setTimeout(() => scene.classList.remove("is-entering"), ENTRANCE);
   }
 }
+
+const LIFTS = [20, 46, 72, 98]; // Stem heights in pixels.
+const SHIFTS = [[0, 0], ...[4, 8].flatMap(radius => Array.from({length: 8}, (_, i) =>
+  [Math.cos(i * Math.PI / 4) * radius, Math.sin(i * Math.PI / 4) * radius]))];
+
+const overlap = (a, b) => Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left))
+  * Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+
+// Where a map point lands in the stage at rest, with the same tilt, spin and perspective as the stylesheet.
+function projector(root) {
+  const {clientWidth: width, clientHeight: height} = root;
+  const size = root.querySelector(".rift-plane").offsetWidth;
+  const style = getComputedStyle(root);
+  const angle = name => parseFloat(style.getPropertyValue(name)) * Math.PI / 180;
+  const tilt = angle("--tilt"), spin = angle("--spin");
+  const eye = -.28 * height;
+  return ([mapX, mapY]) => {
+    const x = (mapX - 50) / 100 * size, y = (mapY - 50) / 100 * size;
+    const depth = x * Math.sin(spin) + y * Math.cos(spin);
+    const scale = 1400 / (1400 - depth * Math.sin(tilt));
+    return {x: width / 2 + (x * Math.cos(spin) - y * Math.sin(spin)) * scale,
+      y: height / 2 + eye + (depth * Math.cos(tilt) + .01 * height - eye) * scale, scale};
+  };
+}
+
+// Give each marker the shortest stem and smallest shift that keep it off the champions and the other markers.
+function arrangeSpots() {
+  const root = stage.root;
+  if (!root?.clientWidth || !stage.entries.length) return;
+  const project = projector(root);
+  const head = Math.min(46, Math.max(26, Math.min(root.clientWidth, root.clientHeight) * .074));
+  const pins = [...root.querySelectorAll(".rift-pin")].map(element => {
+    const {x, y, scale} = project([Number(element.dataset.x), Number(element.dataset.y)]);
+    const half = Math.max(head / 2, 18) * scale;
+    return {left: x - half, right: x + half, top: y - (head * 1.29 + 20) * scale, bottom: y};
+  });
+  const legend = root.querySelector(".rift-legend");
+  const corner = {left: 0, top: 0, right: legend.offsetLeft + legend.offsetWidth, bottom: legend.offsetTop + legend.offsetHeight};
+  const choices = stage.entries.map(entry => SHIFTS.flatMap(([dx, dy]) => {
+    const at = [entry.place.at[0] + dx, entry.place.at[1] + dy];
+    const {x, y, scale} = project(at);
+    return LIFTS.map(lift => {
+      const core = {left: x - 19 * scale, right: x + 19 * scale, top: y - (lift + 35) * scale, bottom: y - (lift - 3) * scale};
+      const stem = {left: x - 1, right: x + 1, top: core.bottom, bottom: y};
+      const outside = core.left < 4 || core.right > root.clientWidth - 4 || core.top < 4;
+      const cost = (lift - LIFTS[0]) * 1.5 + Math.hypot(dx, dy) * 12 + (outside ? 1e5 : 0) + overlap(core, corner)
+        + pins.reduce((sum, pin) => sum + overlap(core, pin) + overlap(stem, pin), 0);
+      return {at, lift, core, cost};
+    });
+  }));
+  const chosen = choices.map(options => options[0]);
+  // The second pass lets early markers react to later ones.
+  for (let pass = 0; pass < 2; pass++) {
+    for (const [i, options] of choices.entries()) {
+      const others = chosen.filter((_, j) => j !== i && (pass || j < i));
+      const total = option => option.cost + others.reduce((sum, other) => sum + 2 * overlap(option.core, other.core), 0);
+      chosen[i] = options.reduce((best, option) => total(option) < total(best) ? option : best);
+    }
+  }
+  for (const [i, element] of [...root.querySelectorAll(".rift-spot")].entries()) {
+    element.style.setProperty("--x", chosen[i].at[0]);
+    element.style.setProperty("--y", chosen[i].at[1]);
+    element.style.setProperty("--lift", chosen[i].lift + "px");
+  }
+}
+
+// The plan renders before its dialog shows, so the markers are arranged once the stage has a size.
+const resizing = new ResizeObserver(arrangeSpots);
 
 export function resetRift() {
   stage.entered = false;

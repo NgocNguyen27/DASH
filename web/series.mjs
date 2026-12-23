@@ -77,7 +77,7 @@ export function bindSeries(api, mountDraft) {
     list.replaceChildren(...series.map((row, index) => {
       const item = document.createElement("article");
       item.className = "card series-list-item";
-      item.style.setProperty("--entry-delay", Math.min(index, 10) * 160 + "ms");
+      item.style.setProperty("--entry-delay", Math.min(index, 10) * 45 + "ms");
       const date = seriesDate.format(new Date(row.created));
       item.innerHTML = `<div class="series-list-info"><h2 class="series-matchup">
           <span class="series-team">${teamLogo(row.team)}<span>${escapeHtml(row.team)}</span></span>

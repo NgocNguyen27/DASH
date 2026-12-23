@@ -87,7 +87,7 @@ def ranked(kind, choices, ours, theirs, home, enemy, comfort, catalog, limit=3, 
                 shortlist.extend((reason("Opponent pick priority", f"{op_count}/{enemy['games']} sampled games.", 70 * enemy_rate),
                                   reason("Our pick priority", f"{home_count}/{home['games']} sampled games.", -45 * our_rate)))
             if trace and cid in comfort:
-                shortlist.append(reason("Our comfort", "Banning it removes a configured comfort pick.", -24))
+                shortlist.append(reason("Our comfort", "Banning it removes a pick we marked ready.", -24))
             if op_count:
                 reasons.append(f"Opponent picked this champion in {op_count}/{enemy['games']} sampled games.")
             pairing = next((PAIRINGS[frozenset((cid, rival))] for rival in theirs if frozenset((cid, rival)) in PAIRINGS), None)
@@ -115,7 +115,7 @@ def ranked(kind, choices, ours, theirs, home, enemy, comfort, catalog, limit=3, 
                                   reason("Opponent pick priority", f"{op_count}/{enemy['games']} sampled games.", 17 * enemy_rate)))
             if cid in comfort:
                 score += 24
-                reasons.append("On your configured comfort list.")
+                reasons.append("Marked ready in Match prep.")
                 if trace:
                     shortlist.append(reason("Our comfort", reasons[-1], 24))
             if home_count:
@@ -478,7 +478,7 @@ def recommendation_tagline(row, scouting, home, enemy, config, catalog):
             rival = max(matchups, key=lambda entry: entry["points"])["rival"]
             return f"Favorable lane matchup into {catalog.name(rival)}."
         if any(entry["label"] == "Our comfort" for entry in row["shortlistReasons"]):
-            return f"One of {team}'s designated comfort picks."
+            return f"One of {team}'s ready picks."
     # The draft-history forecast is usually the largest ranking term; say so when it leads.
     # With plain phase weights the top two forecast ranks add about 0.85 and 0.65 points.
     if row.get("contextRank") and row["contextRank"] <= 2 and row.get("contextPoints", 0) >= .6:

@@ -272,8 +272,7 @@ function setFlyout(flyout, open, pinned = false) {
   if (!opening || flyoutMotion.matches) return;
   const panel = flyout.querySelector(".team-flyout-panel");
   const from = {left: "translateX(-16px)", right: "translateX(16px)"}[panel.dataset.from] || "translateY(8px)";
-  panel.animate([{opacity: 0, transform: from + " scale(.98)", filter: "blur(4px)"},
-    {opacity: 1, transform: "none", filter: "blur(0)"}], {duration: 300, easing: "cubic-bezier(.22,1,.36,1)"});
+  panel.animate([{opacity: 0, transform: from + " scale(.98)"}, {opacity: 1, transform: "none"}], {duration: 260, easing: "cubic-bezier(.22,1,.36,1)"});
 }
 
 // Team popups open toward the middle of the board. Beside the Draft score box, ours lines up with

@@ -1,4 +1,4 @@
-import {$, showNotice} from "./shared.mjs";
+import {$, showNotice, ui} from "./shared.mjs";
 import {closeTeamFlyouts} from "./coaching.mjs";
 import {showWorkspaceView} from "./macro.mjs";
 
@@ -333,7 +333,14 @@ export function offerTour() {
   } catch {
     seen = true;
   }
-  if (!seen) showNotice("New to the draft workspace? Take a two-minute tour.", "info", {label: "Start tour", run: startTour});
+  if (seen) return;
+  const show = () => showNotice("New to the draft workspace? Take a two-minute tour.", "info", {label: "Start tour", run: startTour});
+  // Match prep opens over the board on a new series, so wait until it closes.
+  window.setTimeout(() => {
+    const dialog = document.querySelector("dialog[open]");
+    if (dialog) dialog.addEventListener("close", show, {once: true});
+    else if (ui.result?.next) show();
+  }, 600);
 }
 
 export function bindTour() {

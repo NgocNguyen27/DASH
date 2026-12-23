@@ -36,6 +36,7 @@ function showLoading(host, message, error) {
     {duration: 240, easing: "cubic-bezier(.4,0,.2,1)", fill: "forwards"}).finished.then(() => layer.remove(), () => layer.remove());
 }
 
+const ROLES = ["Top", "Jungle", "Mid", "Bot", "Support"];
 const EASE = "cubic-bezier(.22,1,.36,1)";
 // Last markup per panel, so a render with nothing new keeps the panel (and its selected candidate) as is.
 const rendered = new WeakMap();
@@ -119,6 +120,26 @@ function renderCardRead(row) {
     + extras.map(entry => cardReason(entry.label, entry.text, entry.context)).join("");
 }
 
+// With every pick in, the panel lists the lineup: lane, champion and the player who has it.
+function finalLineup(opponent) {
+  const {state, finished, analysis, playerPools} = ui.result;
+  const game = finished ? state.games.at(-1) : null;
+  const ours = game ? game.side : state.config.side;
+  const side = opponent ? (ours === "blue" ? "red" : "blue") : ours;
+  const lanes = analysis?.lanes?.[side] || {};
+  const players = playerPools?.[opponent ? "opponent" : "team"] || [];
+  const picks = (game ? game.actions : state.actions)
+    .filter(move => move.kind === "pick" && move.side === side && move.id)
+    .map(move => ({id: move.id, role: lanes[move.id]?.role || ""}))
+    .sort((a, b) => (ROLES.indexOf(a.role) + 6) % 6 - (ROLES.indexOf(b.role) + 6) % 6);
+  return '<ul class="final-lineup" data-side="' + side + '">' + picks.map(({id, role}) => {
+    const player = players.find(entry => entry.role === role)?.name;
+    return '<li><span class="rec-portrait">' + portrait(id) + '</span><span><strong>' + escapeHtml(champName(id)) + '</strong><small>'
+      + escapeHtml([role, player].filter(Boolean).join(" · ") || "Lane unresolved") + '</small></span>'
+      + (role ? roleIcon(role, role) : "") + '</li>';
+  }).join("") + '</ul>';
+}
+
 function renderOptions(target, action, rows, opponent = false) {
   const host = $(target);
   const loading = host.querySelector(":scope > .recommendation-loading");
@@ -151,7 +172,7 @@ function renderOptions(target, action, rows, opponent = false) {
       + '" aria-label="' + escapeHtml(applyLabel) + '"' + (canApply(action, row.id) ? "" : " disabled") + '>'
       + (row.kind === "pick" ? "Pick " : "Ban ") + escapeHtml(name) + '</button></div></article>';
   });
-  const fallback = action ? '<p class="sample">No ranked options for this slot.</p>' : "";
+  const fallback = action ? '<p class="sample">No ranked options for this slot.</p>' : finalLineup(opponent);
   const stage = rows[0]?.pickStage;
   const title = label + (stage ? " · " + stage : "");
   const tabs = rows.map((row, index) => {

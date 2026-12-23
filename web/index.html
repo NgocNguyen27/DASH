@@ -158,7 +158,7 @@
         <section id="championPool" class="card pool">
           <div class="pool-head">
             <div><h2>Champion pool</h2><p id="poolHint">Select a champion to record the current action.</p></div>
-            <label class="search"><span aria-hidden="true">⌕</span><input type="search" id="champSearch" placeholder="Search champions" aria-label="Search champions"></label>
+            <label class="search"><span aria-hidden="true">⌕</span><input type="search" id="champSearch" placeholder="Search" aria-label="Search champions"></label>
           </div>
           <div class="pool-tools">
             <div class="filters" id="filters" role="group" aria-label="Champion role">
@@ -173,7 +173,7 @@
               <div class="composition-filter">
                 <select id="compositionFilter" aria-label="Composition"><option value="">All traits</option></select>
               </div>
-              <label class="available"><input type="checkbox" id="availableOnly"> Available only</label>
+              <label class="available"><input type="checkbox" id="availableOnly" aria-label="Available only"><span>Available<span class="wide"> only</span></span></label>
             </div>
           </div>
           <section id="fearlessTray" class="fearless-tray" aria-label="Champions locked by Fearless Draft" hidden></section>

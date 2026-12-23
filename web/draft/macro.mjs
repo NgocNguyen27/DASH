@@ -437,6 +437,7 @@ export function renderMacro(error = "") {
   $("#gamePlanStatus").textContent = ready ? headline(macro)
     : error || (ui.result.analysis ? "Game plan is unavailable for this draft." : "Preparing the game plan…");
   if (!ready) return;
+  if (panel.dataset.state === "new") warmPlan();
   if (plan.key !== key) plan.tab = "ours";
   if (plan.key !== key || plan.macro !== macro) {
     plan.key = key;
@@ -446,6 +447,33 @@ export function renderMacro(error = "") {
       $("#gamePlanBody").scrollTop = 0;
     }
   }
+}
+
+const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const WARM_UP = {delay: 1200, length: 900};
+let warmUp = 0;
+
+// The first time a browser draws the map it has to compile the effects, which would freeze the entrance.
+// Draw the plan once, unseen, while the finished board is still.
+function warmPlan() {
+  const dialog = $("#gamePlanDialog");
+  if (warmUp || reducedMotion.matches) return;
+  warmUp = window.setTimeout(() => {
+    if (!plan.macro || document.hidden || document.querySelector("dialog[open]")) return;
+    renderPlan(plan.macro);
+    dialog.inert = true;
+    dialog.classList.add("is-warming");
+    window.setTimeout(endWarmUp, WARM_UP.length);
+  }, WARM_UP.delay);
+}
+
+function endWarmUp() {
+  const dialog = $("#gamePlanDialog");
+  window.clearTimeout(warmUp);
+  if (!dialog.classList.contains("is-warming")) return;
+  dialog.classList.remove("is-warming");
+  dialog.inert = false;
+  resetRift();
 }
 
 function bindRift(dialog) {
@@ -506,6 +534,7 @@ export function bindGamePlan() {
   $("#printBriefs").addEventListener("click", printBriefs);
   panel.addEventListener("click", () => {
     if (!plan.macro || dialog.open) return;
+    endWarmUp();
     renderPlan(plan.macro);
     dialog.showModal();
     plan.viewedKey = plan.key;
