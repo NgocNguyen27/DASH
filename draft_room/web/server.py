@@ -20,6 +20,8 @@ from urllib.parse import urlsplit
 from draft_room.analysis.coach import analyze, is_explanation_question, local_answer, report
 from draft_room.analysis.match_model import MODEL_FILE, load_model
 from draft_room.analysis.opinion import evaluate_choice, recommendation_reads
+from draft_room.analysis.opponent_report import build_report
+from draft_room.analysis.prep import with_practised_roles, with_rosters
 from draft_room.analysis.ranking_policy import FINAL_FILE, RANK_FILE, load_final_ranking, load_ranking, with_final
 from draft_room.domain.champions import Catalog, COMPOSITION_TRAITS, ROLES
 from draft_room.domain.state import chat_moves, default_state, next_move, transition, validate, view
@@ -44,7 +46,7 @@ ASSETS = {"/": ("index.html", "text/html"), "/app.mjs": ("app.mjs", "text/javasc
           "/series.mjs": ("series.mjs", "text/javascript"), "/brand.mjs": ("brand.mjs", "text/javascript"),
           "/styles.css": ("styles.css", "text/css"),
           **{f"/draft/{name}.mjs": (f"draft/{name}.mjs", "text/javascript")
-             for name in ("board", "coaching", "macro", "opinion", "preferences", "recommendations", "result",
+             for name in ("board", "coaching", "dock", "macro", "opinion", "preferences", "prep", "recommendations", "result",
                           "rift", "settings", "shared", "tour")},
           **{f"/roles/{role.lower()}.png": (f"roles/{role.lower()}.png", "image/png") for role in ROLES}}
 
@@ -57,9 +59,12 @@ def saved_champions(saved):
     actions = [action for group in [saved.get("actions") or [], *[game.get("actions") or [] for game in games]]
                if isinstance(group, list) for action in group if isinstance(action, dict)]
     config = saved.get("config") if isinstance(saved.get("config"), dict) else {}
-    lists = [config.get("comfort"), config.get("disabled")]
+    readiness, notes = config.get("readiness"), config.get("notes")
+    marked = [list(group) for group in readiness.values() if isinstance(group, dict)] if isinstance(readiness, dict) else []
+    noted = notes.get("champions") if isinstance(notes, dict) else None
+    lists = [config.get("comfort"), config.get("disabled"), config.get("plannedPicks"), *marked, list(noted) if isinstance(noted, dict) else None]
     return ([action.get("id") for action in actions] + [cid for value in lists if isinstance(value, list) for cid in value]
-            + [config.get("plannedPick")])
+            + [config.get("plannedPick")])  # Saves from before several picks could be protected.
 
 
 def champion_win_records(appearances):
@@ -117,19 +122,20 @@ class App:
         roles = self.role_scouting or {}
         if state["config"].get("responses") and state["config"]["source"] == "grid" and self.responses:
             model = self.responses if state["config"].get("playerPools", True) else {**self.responses, "pools": {}}
-            roles = {**roles, "responses": model}
-        return roles
+            roles = {**roles, "responses": with_rosters(model, state["config"], self.macro_scouting)}
+        return with_practised_roles(roles, state["config"])
 
     def player_pools(self, state):
         pools = {}
         if state["config"]["source"] == "grid" and self.responses:
+            responses = with_rosters(self.responses, state["config"], self.macro_scouting)
             for key in ("team", "opponent"):
                 name = state["config"][key].casefold()
-                labels = self.responses.get("rosters", {}).get(name, [])
-                profiles = self.responses.get("profiles", {}).get(name, [])
+                labels = responses.get("rosters", {}).get(name, [])
+                profiles = responses.get("profiles", {}).get(name, [])
                 pools[key] = [{**(labels[i] if i < len(labels) else {}), "counts": counts,
                                "records": champion_win_records(profiles[i]) if i < len(profiles) else {}}
-                              for i, counts in enumerate(self.responses["pools"].get(name, []))]
+                              for i, counts in enumerate(responses["pools"].get(name, []))]
         return pools
 
     def full_state(self, state):
@@ -202,6 +208,8 @@ class App:
             raise LibraryError(409, "This series changed in another tab. Reopen it to see the latest draft.")
         if path == "/api/series/analysis":
             return self.series_analysis(owner, key, revision, state)
+        if path == "/api/series/report":
+            return {"report": build_report(state, self.catalog, self.grid_path, self.macro_scouting)}
         if path == "/api/series/opinion":
             return self.opinion(state, data.get("champion"))
         op = data["operation"]
@@ -385,7 +393,7 @@ class Handler(BaseHTTPRequestHandler):
                 app.library.delete(self.owner(account), key)
                 self.json(200, {"deleted": key})
             elif target.path in ("/api/series/create", "/api/series/open", "/api/series/action", "/api/series/analysis",
-                                 "/api/series/opinion"):
+                                 "/api/series/opinion", "/api/series/report"):
                 self.json(200, app.saved_series(target.path, data, self.owner(account), browser))
             elif target.path == "/auth/api-key":
                 self.owner(account)
@@ -444,6 +452,12 @@ def env_flag(name):
     return os.environ.get(name, "").strip().lower() in ("1", "true", "yes", "on")
 
 
+class Server(ThreadingHTTPServer):
+    # The default queue of 5 refuses connections when a browser loads every module at once. One refused
+    # module leaves the page blank.
+    request_queue_size = 128
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--host", default=os.environ.get("LEDAR_HOST", "127.0.0.1"),
@@ -478,7 +492,7 @@ def main():
     signal.signal(signal.SIGTERM, stop)
     pool = (ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn"))
             if args.analysis_workers == 2 else nullcontext())
-    with pool as executor, ThreadingHTTPServer((args.host, args.port), Handler) as server:
+    with pool as executor, Server((args.host, args.port), Handler) as server:
         server.active, server.active_lock = 0, Lock()
         origin = public or f"http://127.0.0.1:{server.server_port}"
         server.app = App(origin, args.offline, state=STATE, analysis_executor=executor,

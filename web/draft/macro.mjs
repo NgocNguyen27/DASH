@@ -1,15 +1,20 @@
-import {$, champName, escapeHtml, showNotice, ui} from "./shared.mjs";
+import {$, champName, escapeHtml, portrait, showNotice, ui} from "./shared.mjs";
 import {closePopover, highlight, openPopover, popoverOpen, renderRift, resetRift, riftMarkup} from "./rift.mjs";
 
 const TABS = [
   ["ours", "Our comp plan"],
+  ["players", "Players"],
   ["early", "Early game"],
   ["counter", "Counter their comp"],
   ["lanes", "Lane matchups"],
   ["vision", "Vision & objectives"],
   ["history", "Reference games"],
 ];
-const VERDICTS = {advantage: "Advantage", disadvantage: "Disadvantage", even: "Even", unknown: "No data"};
+// What a lane card says. An even lane can still lean, and a lane with a few games is not evidence of "even".
+const READINGS = {advantage: "Clear edge", "lean-ahead": "Leaning ours", even: "Even", "lean-behind": "Leaning theirs",
+  disadvantage: "Behind", thin: "Too few games", unknown: "No data"};
+const reading = lane => lane.thin ? "thin" : lane.verdict === "even" && lane.lean ? "lean-" + lane.lean : lane.verdict;
+const readingText = lane => READINGS[reading(lane)] || lane.verdict;
 const plan = {tab: "ours", key: "", viewedKey: "", macro: null};
 
 function matchSummary(scout) {
@@ -106,7 +111,7 @@ function laneInner(lane) {
     + escapeHtml(lane.theirs) + "</strong></div>"
     + (players.some(Boolean) ? '<p class="lane-players">' + escapeHtml((players[0] || "?") + " vs " + (players[1] || "?"))
       + "</p>" : "")
-    + '<div class="lane-meter" role="img" aria-label="' + escapeHtml(VERDICTS[lane.verdict] || "") + ' for us"'
+    + '<div class="lane-meter" role="img" aria-label="' + escapeHtml(readingText(lane)) + '"'
     + ' data-position="' + position + '"><span class="lane-meter-fill"></span><span class="lane-meter-mark"></span></div>'
     + '<p class="plan-scope">' + confidenceChip(lane) + escapeHtml(lane.scope + record) + "</p>"
     + (lane.action ? '<p class="plan-action">' + escapeHtml(lane.action) + "</p>" : "")
@@ -115,14 +120,15 @@ function laneInner(lane) {
 
 function laneSpotCard(lane) {
   const inner = laneInner(lane);
-  const tone = {advantage: "gain", even: "risk", disadvantage: "enemy"}[lane.verdict] || "quiet";
+  const tone = {advantage: "gain", "lean-ahead": "gain", "lean-behind": "risk", disadvantage: "enemy"}[reading(lane)]
+    || "quiet";
   const spot = spotFor({title: lane.label, tone, map: {kind: "lane", lane: lane.lane}},
-    '<p class="glass-verdict" data-verdict="' + escapeHtml(lane.verdict) + '">'
-      + escapeHtml(VERDICTS[lane.verdict] || lane.verdict) + " for us</p>" + inner,
+    '<p class="glass-verdict" data-verdict="' + escapeHtml(reading(lane)) + '">'
+      + escapeHtml(readingText(lane)) + "</p>" + inner,
     {badge: lane.lane[0], kicker: "Lane matchup"});
-  return '<article class="lane-card" data-verdict="' + escapeHtml(lane.verdict) + '"' + spotAttributes(spot) + ">"
+  return '<article class="lane-card" data-verdict="' + escapeHtml(reading(lane)) + '"' + spotAttributes(spot) + ">"
     + '<header><h4>' + spotBadge(spot) + escapeHtml(lane.label) + '</h4><span class="lane-verdict">'
-    + escapeHtml(VERDICTS[lane.verdict] || lane.verdict) + "</span></header>"
+    + escapeHtml(readingText(lane)) + "</span></header>"
     + inner + exampleDetails(lane.example, true) + "</article>";
 }
 
@@ -151,24 +157,6 @@ function compositionCard(macro, opposing) {
   };
 }
 
-function earlyJungleNotes() {
-  const {state, finished, analysis} = ui.result;
-  const side = finished ? state.games.at(-1)?.side : state.config.side;
-  // Don't tell a jungler to path away from a lane the matchup evidence says is losing.
-  const losing = new Set((analysis.macroStrategy?.patterns?.lanes || [])
-    .filter(lane => lane.planEligible && lane.verdict === "disadvantage").map(lane => lane.lane));
-  return Object.entries(analysis.lanes?.[side] || {})
-    .filter(([, lane]) => lane.lowSupport && !losing.has(lane.role === "Support" ? "Bot" : lane.role))
-    .map(([id, lane]) => ({
-      title: lane.role + " · " + champName(id),
-      action: "Consider pathing away early if the lane matchup and enemy dive threat allow it.",
-      scope: "Historical GRID lane samples",
-      evidence: [lane.lowSupport],
-      map: lane.role === "Jungle" ? {kind: "jungle", side: "ours"}
-        : {kind: "lane", lane: lane.role === "Support" ? "Bot" : lane.role, side: "ours"},
-    }));
-}
-
 function tabContent(macro, tab) {
   const patterns = macro.patterns;
   const missing = missingPatterns(macro);
@@ -177,11 +165,12 @@ function tabContent(macro, tab) {
     const execution = {title: "Execution risk · " + read.execution, action: read.fallback,
       tone: read.risks.length ? "risk" : "info", evidence: read.risks,
       scope: "Kit rule of thumb · coordination checks"};
-    const jungle = earlyJungleNotes();
-    return section("Win condition", [compositionCard(macro, false), execution], "")
-      + (jungle.length ? section("Early jungle allocation", jungle, "") : "")
+    const jungle = patterns?.jungle || [];
+    return (jungle.length ? section("Jungle plan", jungle, "") : "")
+      + section("Win condition", [compositionCard(macro, false), execution], "")
       + section("Opening and lane evidence", patterns?.plan || [], missing);
   }
+  if (tab === "players") return playerBriefs(macro);
   if (tab === "counter") {
     return section("Deny their win condition", [compositionCard(macro, true)], "")
       + section("Opponent tendencies", patterns?.counter || [], missing);
@@ -208,6 +197,36 @@ function tabContent(macro, tab) {
     + group("Reuse from wins", macro.wins, "No clear signal from comparable wins.", "gain")
     + group("Watch from losses", macro.losses, "No clear signal from comparable losses.", "risk")
     + group("Opponent scouting", macro.warnings, "No clear signal from comparable opponent games.", "enemy");
+}
+
+function championNote(id) {
+  return ui.result.state.config.notes?.champions?.[id] || "";
+}
+
+function playerBriefs(macro) {
+  if (!macro.briefs?.length) return '<p class="sample">Player briefs need all ten lanes resolved.</p>';
+  return '<p class="sample">Three things each player should remember. Print them as one page.</p><div class="brief-cards">'
+    + macro.briefs.map(brief => '<article class="brief-card"><h4>' + '<span class="rec-portrait">' + portrait(brief.id) + "</span><span>"
+      + escapeHtml(brief.role + (brief.player ? " · " + brief.player : "")) + "<small>" + escapeHtml(champName(brief.id) + " vs " + champName(brief.against))
+      + "</small></span></h4><ol>" + brief.lines.map(line => "<li>" + escapeHtml(line) + "</li>").join("") + "</ol>"
+      + (championNote(brief.id) ? '<p class="rec-note"><strong>Coach note</strong> ' + escapeHtml(championNote(brief.id)) + "</p>" : "")
+      + "</article>").join("") + "</div>";
+}
+
+// One page for the players: the focus, the calls, each role's three lines and the coach's notes.
+function printBriefs() {
+  const {macro} = plan;
+  if (!macro?.briefs?.length) return showNotice("Player briefs need all ten lanes resolved.");
+  const {config, games} = ui.result.state;
+  const number = games.length + (ui.result.finished ? 0 : 1);
+  $("#printSheet").innerHTML = "<h1>" + escapeHtml(config.team + " vs " + config.opponent) + " · Game " + number + "</h1><p><strong>"
+    + escapeHtml(headline(macro)) + "</strong></p>" + (macro.patterns?.calls?.length ? "<ul>" + macro.patterns.calls.map(call =>
+      "<li>" + escapeHtml(call.text) + "</li>").join("") + "</ul>" : "") + macro.briefs.map(brief => "<section><h2>"
+      + escapeHtml([brief.role, brief.player, champName(brief.id) + " vs " + champName(brief.against)].filter(Boolean).join(" · "))
+      + "</h2><ol>" + [...brief.lines, championNote(brief.id) && "Coach: " + championNote(brief.id)].filter(Boolean)
+        .map(line => "<li>" + escapeHtml(line) + "</li>").join("") + "</ol></section>").join("")
+    + (config.notes?.plan ? "<h2>Coach plan</h2><p>" + escapeHtml(config.notes.plan) + "</p>" : "");
+  window.print();
 }
 
 function earlyGame(patterns, missing) {
@@ -238,6 +257,16 @@ function briefing(macro) {
   const chip = row => row?.confidence ? " [" + row.confidence + " sample, " + row.games + " games]" : "";
   lines.push("FOCUS: " + headline(macro) + (patterns.headline ? chip(patterns.headlineSample) : " (composition rule of thumb)"));
   for (const call of patterns.calls || []) lines.push("  - " + call.text + chip(call));
+  const notes = ui.result.state.config.notes || {};
+  if (notes.plan) lines.push("", "COACH PLAN", "  " + notes.plan.replace(/\n/g, "\n  "));
+  if ((macro.briefs || []).length) {
+    lines.push("", "PLAYERS");
+    for (const brief of macro.briefs) {
+      lines.push("  " + brief.role + (brief.player ? " · " + brief.player : "") + " · " + champName(brief.id) + " vs " + champName(brief.against));
+      for (const line of brief.lines) lines.push("    - " + line);
+      if (championNote(brief.id)) lines.push("    - Coach: " + championNote(brief.id));
+    }
+  }
   if ((patterns.timeline || []).length) {
     lines.push("", "EARLY GAME");
     for (const step of patterns.timeline) {
@@ -248,11 +277,11 @@ function briefing(macro) {
   if ((patterns.lanes || []).length) {
     lines.push("", "LANES");
     for (const lane of patterns.lanes) {
-      lines.push("  " + lane.label + ": " + lane.ours + " vs " + lane.theirs + " · " + (VERDICTS[lane.verdict] || lane.verdict)
+      lines.push("  " + lane.label + ": " + lane.ours + " vs " + lane.theirs + " · " + readingText(lane)
         + " · " + lane.scope);
     }
   }
-  for (const [title, rows] of [["OUR PLAN", patterns.plan], ["COUNTER THEIR COMP", patterns.counter],
+  for (const [title, rows] of [["JUNGLE PLAN", patterns.jungle], ["OUR PLAN", patterns.plan], ["COUNTER THEIR COMP", patterns.counter],
     ["VISION AND OBJECTIVES", (patterns.vision || []).filter(row => !row.quiet)]]) {
     if (!(rows || []).length) continue;
     lines.push("", title);
@@ -310,7 +339,7 @@ function downloadBriefing() {
 
 function tabCount(macro, tab) {
   const patterns = macro.patterns || {};
-  return {ours: (patterns.plan || []).length + earlyJungleNotes().length + 2, early: (patterns.timeline || []).length,
+  return {players: (macro.briefs || []).length, ours: (patterns.plan || []).length + (patterns.jungle || []).length + 2, early: (patterns.timeline || []).length,
     counter: (patterns.counter || []).length + 1,
     lanes: (patterns.lanes || []).length, vision: (patterns.vision || []).length,
     history: macro.wins.length + macro.losses.length + macro.warnings.length}[tab];
@@ -352,7 +381,7 @@ function renderPlan(macro) {
   placeMeters($("#gamePlanBody"));
   const {state, finished} = ui.result;
   const game = finished ? state.games.at(-1) : null;
-  const lanes = plan.tab === "lanes" ? Object.fromEntries((macro.patterns?.lanes || []).map(lane => [lane.lane, lane.verdict])) : null;
+  const lanes = plan.tab === "lanes" ? Object.fromEntries((macro.patterns?.lanes || []).map(lane => [lane.lane, reading(lane)])) : null;
   renderRift($("#riftStage"), {
     entries: spots, tab: plan.tab, laneVerdicts: lanes,
     focus: {ours: "ours", counter: "theirs", lanes: "both", vision: "both"}[plan.tab] || "none",
@@ -474,6 +503,7 @@ export function bindGamePlan() {
   bindRift(dialog);
   $("#copyBriefing").addEventListener("click", copyBriefing);
   $("#downloadBriefing").addEventListener("click", downloadBriefing);
+  $("#printBriefs").addEventListener("click", printBriefs);
   panel.addEventListener("click", () => {
     if (!plan.macro || dialog.open) return;
     renderPlan(plan.macro);

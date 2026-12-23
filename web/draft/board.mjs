@@ -366,23 +366,20 @@ export function renderDraftScore(error = "") {
   if (panel.hidden) return;
   const {team, opponent} = state.config;
   panel.dataset.side = boardSides().ours;
-  const phase = score.projected ? "Projected" : "Final draft";
-  popText("#draftScorePhase", phase + (score.outlook ? " · GRID model" : " · 100 points"));
+  popText("#draftScorePhase", score.projected ? "Projected" : "Final draft");
   popText("#draftScoreTeam", team);
   popText("#draftScoreOpponent", opponent);
   popText("#draftScoreOurs", score.ours.toFixed(1));
   popText("#draftScoreTheirs", score.opponent.toFixed(1));
-  $("#draftScoreBar").setAttribute("aria-label", team + " " + score.ours + ", " + opponent + " " + score.opponent);
+  $("#draftScoreBar").setAttribute("aria-label", "Draft score: " + team + " " + score.ours.toFixed(1) + ", "
+    + opponent + " " + score.opponent.toFixed(1));
   $("#draftScoreFill").style.width = score.ours + "%";
-  const favored = score.ours === score.opponent ? "Even draft" : (score.ours > score.opponent ? team : opponent) + " favored";
-  const stage = score.projected
-    ? (score.fullProjection ? "Uses projected picks and bans for both teams." : "Projection stopped when the legal pool ran out.")
-    : "Based on the completed draft.";
-  popText("#draftScoreFavored", favored);
-  popText("#draftScoreStage", " · " + stage);
-  popText("#draftScoreDrivers", score.drivers.map(driver =>
-    driver.label + " favors " + (driver.points > 0 ? team : opponent) + " by " + Math.abs(driver.points).toFixed(1)
-  ).join(" · "));
+  // Replays never showed that small score gaps predict wins, so a narrow bar is called too close to call.
+  const gap = Math.abs(score.ours - score.opponent);
+  const leader = score.ours > score.opponent ? team : opponent;
+  popText("#draftScoreFavored", gap < 5 ? "Too close to call" : gap < 12 ? "Leans " + leader : leader + " ahead");
+  popText("#draftScoreStage", " · " + (!score.projected ? "Based on the completed draft."
+    : score.fullProjection ? "Uses projected picks and bans for both teams." : "Projection stopped when the legal pool ran out."));
   renderMatchOutlook(score, team, opponent);
 }
 

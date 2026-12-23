@@ -108,6 +108,10 @@ def composition_profile(picks):
     return profiles
 
 
+# Ban bonus for removing a counter to our first, second and third pick to protect.
+PROTECT_POINTS = (.45, .35, .25)
+
+
 class DraftStrategy:
     def __init__(self, catalog, data, config, ours, theirs, available, *, primary_only=False):
         self.catalog, self.data = catalog, data
@@ -127,7 +131,7 @@ class DraftStrategy:
         self.ally_plan = ally_plans[0] if ally_plans else {}
         self.enemy_plan = self.enemy_plans[0] if self.enemy_plans else {}
         self.primary_only = primary_only
-        self.planned = config.get("plannedPick")
+        self.planned = config.get("plannedPicks", ())
         self.pool_by_role = {role: [cid for cid in available if self.enemy.team.get(cid, {}).get(role, 0) >= 2]
                              for role in ROLES}
         # The lane each flex plan puts its champion in, for reads that check that lane's matchups and player.
@@ -291,18 +295,26 @@ class DraftStrategy:
     def ban(self, cid):
         entries = []
         protected = {ally: [tag["role"]] for ally, tag in self.ally_tags.items() if tag["locked"]}
-        if self.planned in self.available and self.planned not in protected:
-            plans = self.ally.plans((*self.ours, self.planned))
+        # Our revealed picks weigh the same as the first pick to protect. Later ones weigh less.
+        weights = dict.fromkeys(protected, PROTECT_POINTS[0])
+        planned = [pick for pick in self.planned if pick in self.available and pick not in protected]
+        for pick, points in zip(planned, PROTECT_POINTS):
+            plans = self.ally.plans((*self.ours, pick))
             if plans:
-                protected[self.planned] = [plans[0][self.planned]]
+                protected[pick], weights[pick] = [plans[0][pick]], points
         threats = [(gold, n, ally, role) for ally, roles in protected.items() for role in roles
                    if role in self.enemy.roles(cid) for gold, n in (self.lane(ally, cid, role),) if gold <= -240]
         if threats:
-            gold, n, ally, role = min(threats, key=lambda threat: (threat[2] != self.planned, threat[0]))
+            # Explain the ban with the highest pick on the list, then with the revealed pick it hurts most.
+            gold, n, ally, role = min(threats, key=lambda threat: (
+                planned.index(threat[2]) if threat[2] in planned else len(planned), threat[0]))
+            # The phase ranking scores protected picks only, so revealed picks must not raise their bonus there.
+            points = max((weights[threat[2]] for threat in threats if threat[2] in planned or not self.primary_only),
+                         default=PROTECT_POINTS[0])
             detail = (f"Protects {self.name(ally)} {role} from {self.name(cid)}. "
                       f"{self.name(ally)} averaged {gold:+.0f} gold at 15 in {n} inferred matchups.")
-            entries.append({**reason("Protect the pick", detail, .45, detail),
-                            "protectsPlannedPick": ally == self.planned})
+            entries.append({**reason("Protect the pick", detail, points, detail),
+                            "protectsPlannedPick": ally in planned})
         for role, pool in self.pool_by_role.items():
             if not self.theirs or cid not in pool or len(pool) > 4 or self.theirs_with_role(role):
                 continue

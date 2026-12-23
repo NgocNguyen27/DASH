@@ -11,3 +11,7 @@ stl-hackathon-2026-grid-starter/
 .idea/workspace.xml
 .idea/shelf/
 *.env
+# Private submission notes: kept on this machine only
+HACKATHON.md
+HANDOFF-game-plan.md
+submission/

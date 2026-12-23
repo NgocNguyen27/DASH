@@ -12,16 +12,22 @@ ACTIONS = [(phase + 1, kind, order) for phase, (kind, sides) in enumerate(PHASES
 # Team plans a coach can ask the engine to draft toward, for one game at a time.
 COMPOSITION_PLANS = ("Protect the carry", "Coordinated dive", "Siege and zone", "Side-lane pressure",
                      "Front to back", "Catch and convert")
+LANES = ("Top", "Jungle", "Mid", "Bot", "Support")
+# Best first. "unpractised" champions are never suggested to us.
+READINESS = ("ready", "situational", "unpractised")
+PLAYER_NAME, NOTE, CHAMPION_NOTE, CHAMPION_NOTES = 32, 1200, 240, 40
+PROTECTED_PICKS = 3
 
 
 def default_state():
     return {"config": {"team": "Cloud9 Kia", "opponent": "FlyQuest", "side": "blue",
                        "first": "blue", "format": 3, "fearless": True, "source": "grid",
-                       "comfort": [], "disabled": [], "rules": "manual", "patch": "", "plannedPick": "",
+                       "comfort": [], "disabled": [], "rules": "manual", "patch": "", "plannedPicks": [],
                        "rotation": True, "responses": True, "playerPools": True, "hybrid": True,
                        "executionRanking": False, "contextual": True, "banImpact": False,
                        "expanded": True, "rerank": True, "phaseWeights": True, "packages": False,
-                       "strategyMode": "", "preferredComposition": ""},
+                       "strategyMode": "", "preferredComposition": "", "roster": {"team": {}, "opponent": {}},
+                       "readiness": {}, "notes": {"plan": "", "champions": {}}},
             "actions": [], "games": [], "choice": None}
 
 
@@ -161,10 +167,15 @@ def _clean_config(raw, catalog):
     if patch not in ("", *LCS_PATCHES):
         raise ValueError("Choose a supported tournament patch.")
     config.update(rules=rules, patch=patch)
-    planned = raw.get("plannedPick", "")
-    if not isinstance(planned, str) or (planned and planned not in catalog.by_id):
-        raise ValueError("Choose a valid planned pick.")
-    config["plannedPick"] = planned
+    planned = raw.get("plannedPicks")
+    if planned is None:  # Older saves protected a single pick.
+        planned = [raw["plannedPick"]] if raw.get("plannedPick") else []
+    if not isinstance(planned, list) or any(not isinstance(cid, str) or cid not in catalog.by_id for cid in planned):
+        raise ValueError("Choose a valid pick to protect.")
+    planned = list(dict.fromkeys(planned))
+    if len(planned) > PROTECTED_PICKS:
+        raise ValueError(f"Protect up to {PROTECTED_PICKS} picks.")
+    config["plannedPicks"] = planned
     preferred = raw.get("preferredComposition", "")
     if preferred not in ("", *COMPOSITION_PLANS):
         raise ValueError("Choose a supported composition.")
@@ -174,7 +185,57 @@ def _clean_config(raw, catalog):
         if not isinstance(values, list) or any(not isinstance(v, str) or v not in catalog.by_id for v in values):
             raise ValueError(f"Invalid champions in {field}.")
         config[field] = list(dict.fromkeys(values))
+    config.update(roster=_clean_roster(raw.get("roster")), readiness=_clean_readiness(raw.get("readiness"), catalog),
+                  notes=_clean_notes(raw.get("notes"), catalog))
     return config
+
+
+def _mapping(value, message):
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise ValueError(message)
+    return value
+
+
+def _clean_text(value, limit, message):
+    if not isinstance(value, str) or len(value) > limit:
+        raise ValueError(message)
+    return value.strip()
+
+
+def _clean_roster(raw):
+    """Player names the coach set by role. An empty name goes back to the newest GRID lineup."""
+    message = f"Player names can have up to {PLAYER_NAME} characters."
+    raw = _mapping(raw, message)
+    result = {}
+    for key in ("team", "opponent"):
+        names = _mapping(raw.get(key), message)
+        result[key] = {role: name for role in LANES if (name := _clean_text(names.get(role, ""), PLAYER_NAME, message))}
+    return result
+
+
+def _clean_readiness(raw, catalog):
+    message = "Choose ready, situational or not practised for each champion."
+    result = {}
+    for role, champions in _mapping(raw, message).items():
+        champions = _mapping(champions, message)
+        if role not in LANES or any(cid not in catalog.by_id or level not in READINESS
+                                    for cid, level in champions.items()):
+            raise ValueError(message)
+        if champions:
+            result[role] = dict(champions)
+    return result
+
+
+def _clean_notes(raw, catalog):
+    raw = _mapping(raw, "Invalid coach notes.")
+    champions = _mapping(raw.get("champions"), "Invalid coach notes.")
+    if len(champions) > CHAMPION_NOTES or any(cid not in catalog.by_id for cid in champions):
+        raise ValueError("Choose a valid champion for each note.")
+    return {"plan": _clean_text(raw.get("plan", ""), NOTE, f"Keep the plan note under {NOTE} characters."),
+            "champions": {cid: text for cid, value in champions.items() if (text := _clean_text(
+                value, CHAMPION_NOTE, f"Keep each champion note under {CHAMPION_NOTE} characters."))}}
 
 
 def _replay(state, actions, catalog):

@@ -26,7 +26,7 @@ const LANE_PATHS = {
   Bot: "M30 92 L85 92 Q92 92 92 85 L92 30",
 };
 const RIVER_PATH = "M13 15 C24 26 34 36 50 50 S76 74 87 85";
-const VERDICT_TONE = {advantage: "gain", even: "risk", disadvantage: "enemy", unknown: "quiet"};
+const VERDICT_TONE = {advantage: "gain", "lean-ahead": "gain", "lean-behind": "risk", disadvantage: "enemy"};
 
 const stage = {root: null, entries: [], active: null, popover: null, entered: false, opener: null};
 

@@ -162,7 +162,7 @@ def ban_scenarios(results, choices, picks, planners, order, slot, config, *, adv
         own = next((v for v, c in ours if c == cid), None)
         cost = max(0., own - ours[0][0] + .35) if own is not None else 0.
         priority = next_pick[0] < next_pick[1]
-        if cid in config["comfort"] or cid == config.get("plannedPick"):
+        if cid in config["comfort"] or cid in config.get("plannedPicks", ()):
             cost += .25
         if advisory:
             row.setdefault("advisory", {})["ban"] = {

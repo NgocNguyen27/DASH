@@ -31,7 +31,7 @@ const STEPS = [
     target: "#ourTeam", title: "Your team",
     body: ["Your five picks and five bans. Each pick gets a lane tag with its projected role. A lock means every credible "
       + "role assignment agrees, and small role icons show other lanes it could flex to.",
-      "The line at the bottom reads your composition as it forms. Click it for the full composition breakdown."],
+      "The line at the bottom reads your composition as it forms. Click it for the strengths, main risk and checklist."],
   },
   {
     target: "#ourTeam .team-pool", title: "Player pools", optional: true,
@@ -40,7 +40,7 @@ const STEPS = [
   },
   {
     target: "#opponentTeam", title: "Opponent team",
-    body: ["The same view for the opponent: bans, picks with projected lanes, their composition and player pools.",
+    body: ["The same view for the opponent: bans, picks with projected lanes, their composition with its strengths, and player pools.",
       "Watch flex picks here. A champion that can play two lanes keeps their final lineup hidden until late."],
   },
   {
@@ -68,11 +68,9 @@ const STEPS = [
   },
   {
     target: "#draftScore", view: "edge", title: "Draft edge",
-    body: ["A 100-point split of which draft is stronger from picks and bans alone, with team, roster and side strength "
-      + "held equal. It weighs composition, known pairings, champion and patch performance and player familiarity, "
-      + "using weights learned from earlier GRID games.",
-      "The drivers line names what moves it most. Win outlook adds team, roster and side strength when both teams are "
-      + "known. Treat both as a guide, not a prediction."],
+    body: ["The bar compares both drafts out of 100, using projected picks until the board is full. Replays did not show "
+      + "that small gaps predict wins, so a gap under 5 points reads as too close to call.",
+      "Win outlook adds team, roster and side strength when both teams are known."],
   },
   {
     target: "#gamePlan", view: "board", title: "Game plan",
@@ -89,13 +87,20 @@ const STEPS = [
     hiddenNote: "This button appears once the draft is complete.",
   },
   {
+    target: "#prepButton", title: "Match prep",
+    body: ["Set who is playing, mark which champions each player has ready, and choose up to three picks to protect. "
+      + "Notes you write here follow the pick into the briefing.",
+      "Read the opponent report before the first ban: which bans to consider, which side to take, what they pick when it is "
+      + "open, and what each player relies on. After each game, Match prep also shows what to change."],
+  },
+  {
     target: '#draftTools [data-tool="0"]', title: "Branches",
     body: ["Explore what-if lines without touching the board. Choose a candidate and see how the draft could continue, "
       + "with the plan for each branch."],
   },
   {
     target: '#draftTools [data-tool="1"]', title: "Compare",
-    body: ["Put candidate bans or picks side by side to see how each changes the draft edge and what it gives up."],
+    body: ["Put candidate bans or picks side by side to see how each changes the draft score and what it gives up."],
   },
   {
     target: "#settingsButton", title: "Match settings",

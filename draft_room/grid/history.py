@@ -10,6 +10,7 @@ from pathlib import Path
 import re
 import sqlite3
 
+from draft_room.analysis.open_rates import team_open_rates
 from draft_room.domain.champions import normalize
 from draft_room.domain.state import other
 from draft_room.grid.team_directory import write_team_regions
@@ -63,7 +64,8 @@ def team_history(db, team, side, catalog, limit=36):
     use_side = len(matching) >= 8
     games = (matching if use_side else games)[:limit]
     result = {"games": len(games), "ban_games": sum(game["ban_feed"] for game in games),
-              "side": side if use_side else None, "picks": Counter(), "bans": Counter()}
+              "side": side if use_side else None, "picks": Counter(), "bans": Counter(),
+              "open": team_open_rates(db, team, catalog)}
     if games:
         query = "SELECT * FROM moves WHERE team=? AND game IN (" + ",".join("?" for _ in games) + ")"
         for move in db.execute(query, (team, *[game["id"] for game in games])):
@@ -75,7 +77,7 @@ def team_history(db, team, side, catalog, limit=36):
 def analytics_history(state, catalog, path):
     config = state["config"]
     if not status(path)["games"]:
-        empty = {"games": 0, "ban_games": 0, "side": None, "picks": Counter(), "bans": Counter()}
+        empty = {"games": 0, "ban_games": 0, "side": None, "picks": Counter(), "bans": Counter(), "open": {}}
         return empty, empty
     db = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True)
     db.row_factory = sqlite3.Row

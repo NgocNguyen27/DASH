@@ -45,6 +45,15 @@ LANE_ACTIONS = {
     ("Bot", "disadvantage"): "Keep support available for the incoming wave. Call for cover only if a dive develops.",
     ("Bot", "even"): "Use the first reset and nearby lane priority to decide whether to contest dragon.",
 }
+# An even lane still leans when its adjusted gold reaches this share of a clear edge and the ahead count agrees.
+# Checked on earlier-games-only replays in draft_room.backtests.lane_verdicts.
+LEAN_EDGE = .5
+LEAN_ACTIONS = {
+    "ahead": "Slight edge on record. Take the push when it is free, but don't spend early jungle time forcing it.",
+    "behind": "Slightly behind on record. Give up a wave rather than a kill, and plan cover for the first dive window.",
+}
+# How much a record of holding without jungle help counts toward leaving a lane alone, in lane edge units.
+HOLDS_ALONE = .6
 OBJECTIVE_SIDE = {"Top": "void grubs and herald", "Mid": "both river scuttles", "Bot": "the first dragon"}
 
 
@@ -243,6 +252,15 @@ def verdict(stats, scale):
     return "even", edge
 
 
+def lean_of(label, edge, ahead_share):
+    """Which side an even lane leans to, or None when the evidence really is level."""
+    if label != "even" or abs(edge) < LEAN_EDGE:
+        return None
+    if edge > 0:
+        return "ahead" if ahead_share is None or ahead_share >= .55 else None
+    return "behind" if ahead_share is None or ahead_share <= .45 else None
+
+
 def lane_patterns(stats, base, lane, ours, theirs):
     """Notes from matched games. They describe whichever teams played these champions, not us."""
     notes = []
@@ -373,6 +391,7 @@ def lane_matchup(pairs, base, group, ours, theirs, catalog):
     few = card["source"] == "matchup" and stats["games"] < PLAN_GAMES and label in ("advantage", "disadvantage")
     if few:
         label = "even"
+        card["thin"] = True
     notes = ([f"Only {stats['games']} direct games: too few to call this lane"] if few else []) + (
         lane_patterns(stats, base[lane], lane, card["ours"], card["theirs"]) if card["source"] == "matchup" else [
         f"Projected {signed(stats['gold15'])} gold at 15:00 from each champion's usual lane result"])
@@ -380,6 +399,10 @@ def lane_matchup(pairs, base, group, ours, theirs, catalog):
             and abs(judged["gold15"] - stats["gold15"]) >= 50:
         notes.append(f"Sample-adjusted estimate {signed(judged['gold15'])} gold at 15:00, "
                      "weighted toward each champion's usual lane result")
+    ahead = judged.get("gold15Ahead") or judged.get("gold10Ahead")
+    card["aheadShare"] = round(ahead[0] / ahead[1], 3) if ahead and ahead[1] else None
+    card["lean"] = lean_of(label, edge, card["aheadShare"]) if (
+        card["source"] == "matchup" and stats["games"] >= PLAN_GAMES) else None
     card.update(verdict=label, edge=round(edge, 2), games=stats["games"], notes=notes,
                 confidence=confidence(stats["games"]),
                 action=LANE_ACTIONS[lane, "even" if label == "unknown" else label].format(
@@ -393,6 +416,9 @@ def lane_matchup(pairs, base, group, ours, theirs, catalog):
     elif lane == "Bot" and len(tiers[0][0]) < MIN_GAMES:
         card["action"] = "Support matchups vary. Check the actual duo's push before committing."
         card["scope"] += " · combined gold with varying supports"
+    if card["lean"]:
+        card["action"] = LEAN_ACTIONS[card["lean"]] + (
+            " " + card["action"] if card["laneOnly"] and lane != "Top" else "")
     # Lane-only matchups (no matching jungler or support) count too; their scope says what was matched.
     card["planEligible"] = card["source"] == "matchup" and label != "unknown" and stats["games"] >= PLAN_GAMES
     if card["source"] == "matchup":
@@ -674,7 +700,7 @@ def roam_card(pairs, base, team, support, bot, catalog, bot_verdict, *, opposing
              else f"All teams on {name} · {len(rows)} games")
     sample = {"games": len(rows), "confidence": confidence(len(rows))}
     if friendly:
-        return {"title": f"{name} can roam", "tone": "gain", "scope": scope, "evidence": evidence, "map": roam_place,
+        return {"title": f"{name} can roam", "call": f"{name} can roam: crash the bot wave first, then move {target}", "tone": "gain", "scope": scope, "evidence": evidence, "map": roam_place,
                 **sample,
                 "action": f"After crashing the bot wave, move {name} toward {target}. {carry} holds the next "
                           "wave under turret and resets on the same timer."}
@@ -1015,7 +1041,58 @@ def early_timeline(pairs, base, team, opponent, ours, theirs, catalog, names, ju
     return sorted(steps, key=lambda step: step["at"])
 
 
-def analyze_patterns(archive, our_plan, their_plan, catalog, teams, side=None):
+def jungle_allocation(lanes, alone, ours, catalog):
+    """Split early jungle time across the map: one lane to play for, one to cover, one to leave alone.
+
+    A jungler cannot path away from every lane, so the three calls always name three different lanes.
+    `alone` maps a role to its champion's record of holding without jungle help.
+    """
+    cards = {card["lane"]: card for card in lanes}
+
+    def value(lane):
+        card = cards[lane]
+        if card["verdict"] == "unknown":
+            return 0.
+        if card["source"] == "matchup" and card["games"] >= PLAN_GAMES:
+            return card["edge"]
+        # Different opponents or a handful of games: a hint that never outweighs a measured lane.
+        return max(-.4, min(.4, card["edge"] / 2))
+
+    def losing(lane):
+        return cards[lane]["verdict"] == "disadvantage" or cards[lane].get("lean") == "behind"
+
+    order = ("Mid", "Bot", "Top")  # Mid first on ties: it opens both river sides.
+    play = max(order, key=value)
+    rest = [lane for lane in order if lane != play]
+    leave = max(rest, key=lambda lane: value(lane) + (HOLDS_ALONE if alone.get(lane) and not losing(lane) else 0))
+    cover = next(lane for lane in rest if lane != leave)
+    measured = cards[play]["verdict"] == "advantage" or cards[play].get("lean") == "ahead"
+    first = {
+        "play": ("Play for" if measured else "Start", "gain", "Give this lane the first gank or cover, then use its push to enter the river."
+                 if measured else "No lane has a measured lead, so this is a default, not a read. Start here and "
+                 "switch to whichever lane gets the first push."),
+        "cover": ("Cover", "risk", "This lane is behind on record. Stay close enough to answer a dive, and don't "
+                  "start fights here." if losing(cover) else
+                  "Stay close enough to answer a dive on the second and third waves. Don't force plays here."),
+        "leave": ("Leave", "info", "Path away early. The laner gives up waves instead of asking for help, and calls "
+                  "when the enemy jungler shows."),
+    }
+    result = []
+    for key, lane in (("play", play), ("cover", cover), ("leave", leave)):
+        card, (verb, tone, action) = cards[lane], first[key]
+        evidence = [alone[lane]] if key == "leave" and alone.get(lane) else list(card["notes"][:2])
+        if key == "leave" and losing(lane):
+            action = "Both remaining lanes are behind on record, this one by less. " + action
+        result.append({"call": key, "lane": lane, "tone": tone, "action": action, "evidence": evidence,
+                       "title": f"{verb} {lane.lower()}{' alone' if key == 'leave' else ''}: "
+                                f"{catalog.name(ours[lane])}",
+                       "scope": f"{card['ours']} vs {card['theirs']} · {card['scope']}",
+                       "games": card["games"], "confidence": card.get("confidence"), "measured": measured,
+                       "map": {"kind": "lane", "lane": lane, "side": "ours"}})
+    return result
+
+
+def analyze_patterns(archive, our_plan, their_plan, catalog, teams, side=None, alone=None):
     """Return lane cards and plan cards built from the macro scouting archive."""
     view = archive_view(archive) if archive else {"pairs": None}
     pairs, base = view["pairs"], view.get("base")
@@ -1038,15 +1115,8 @@ def analyze_patterns(archive, our_plan, their_plan, catalog, teams, side=None):
     def sample(card):
         return {"games": card["games"], "confidence": card["confidence"]}
 
-    if focus:
-        plan.append({"title": f"Possible focus: play around {focus['label'].lower()}", "tone": "gain",
-                     "map": {"kind": "lane", "lane": focus["lane"], "side": "ours"},
-                     "action": focus["action"], "evidence": focus["notes"][:2], **sample(focus),
-                     "scope": f"{focus['ours']} vs {focus['theirs']} · {focus['scope']}"})
+    allocation = jungle_allocation(lanes, alone or {}, ours, catalog)
     if weak:
-        plan.append({"title": f"Protect {weak['label'].lower()}", "tone": "risk", "action": weak["action"],
-                     "map": {"kind": "lane", "lane": weak["lane"], "side": "ours"}, **sample(weak),
-                     "evidence": weak["notes"][:2], "scope": f"{weak['ours']} vs {weak['theirs']} · {weak['scope']}"})
         counter.append({"title": f"Potential pressure: {weak['label'].lower()}", "tone": "enemy",
                         "map": {"kind": "lane", "lane": weak["lane"], "side": "theirs"}, **sample(weak),
                         "action": f"If they commit to {weak['lane'].lower()}, check {OBJECTIVE_SIDE[weak['lane']]}. "
@@ -1061,6 +1131,7 @@ def analyze_patterns(archive, our_plan, their_plan, catalog, teams, side=None):
     if our_jungle:
         if focus and their_jungle and their_jungle["map"]["firstLane"] == focus["lane"]:
             our_jungle["action"] += " Both sides may meet there. Check lane priority before contesting."
+        our_jungle["action"] += f" The jungle plan starts {allocation[0]['lane'].lower()}."
         plan.append(our_jungle)
     if their_jungle:
         counter.append(their_jungle)
@@ -1082,14 +1153,23 @@ def analyze_patterns(archive, our_plan, their_plan, catalog, teams, side=None):
         vision.append(our_objectives)
     timeline = early_timeline(pairs, base, team, opponent, ours, theirs, catalog, names,
                               (our_jungle, their_jungle), (our_objectives, their_objectives))
-    lean = max(known, key=lambda card: card["edge"], default=None)
+    ahead = max((card for card in known if card["lean"] == "ahead"), key=lambda card: card["edge"], default=None)
+    behind = min((card for card in known if card["lean"] == "behind"), key=lambda card: card["edge"], default=None)
+    lead = focus or weak or ahead or behind
     headline = (f"Consider playing around {focus['label'].lower()}: {focus['ours']} vs {focus['theirs']}" if focus else
                 f"Protect {weak['label'].lower()}: {weak['ours']} vs {weak['theirs']}" if weak else
-                f"Lean on {lean['label'].lower()}: {lean['ours']} vs {lean['theirs']} has a slight edge"
-                if lean and lean["edge"] >= .5 else None)
-    # Up to three short calls for the coaching room, each from measured GRID evidence (never kit rules).
+                f"Lean on {ahead['label'].lower()}: {ahead['ours']} vs {ahead['theirs']} has a slight edge" if ahead else
+                f"Watch {behind['label'].lower()}: {behind['ours']} vs {behind['theirs']} is slightly behind"
+                if behind else None)
+    # Up to four short calls for the coaching room, each from measured GRID evidence (never kit rules).
     # The headline itself is shown above them, with its own sample chip.
     calls = []
+    if lead:
+        play, cover, leave = (row["lane"].lower() for row in allocation)
+        # Without a measured lead the first lane is a default, so the call says so instead of borrowing a sample.
+        start = f"play for {play}" if allocation[0]["measured"] else f"start {play} by default"
+        calls.append({"text": f"Jungle: {start}, cover {cover}, leave {leave} alone", "kind": "jungle",
+                      **(sample(allocation[0]) if allocation[0]["measured"] else {})})
     if their_jungle and their_jungle["wardCall"] and their_jungle["map"]["firstLane"]:
         jungler = named(catalog.name(theirs["Jungle"]), names[1].get("Jungle"))
         if lane := their_jungle["gankLane"]:
@@ -1101,19 +1181,19 @@ def analyze_patterns(archive, our_plan, their_plan, catalog, teams, side=None):
             timing = (f"Their {jungler} usually shows {lane.lower()} first, "
                       f"with a median first lane visit of {clock(their_jungle['firstAt'])}.")
             evidence_games = their_jungle["games"]
-        calls.append({"text": f"{timing} {their_jungle['wardCall']}",
+        calls.append({"text": f"{timing} {their_jungle['wardCall']}", "kind": "jungler",
                       "games": evidence_games, "confidence": confidence(evidence_games)})
     if their_objectives and their_objectives.get("frequent") and their_objectives.get("objectiveAt"):
         calls.append({"text": f"They take the {their_objectives['objective']} more than most teams on their side, "
                               f"around {clock(their_objectives['objectiveAt'])}: have priority 45 seconds earlier",
+                      "kind": "objective",
                       "games": their_objectives["games"], "confidence": their_objectives["confidence"]})
     if their_roam and their_roam.get("heavy"):
         calls.append({"text": f"Their {catalog.name(theirs['Support'])} roams often: keep a ward on the "
-                              "bot-side river and push bot when it leaves",
+                              "bot-side river and push bot when it leaves", "kind": "theirRoam",
                       "games": their_roam["games"], "confidence": their_roam["confidence"]})
     if our_roam:
-        calls.append({"text": our_roam["title"], "games": our_roam["games"], "confidence": our_roam["confidence"]})
+        calls.append({"text": our_roam.get("call") or our_roam["title"], "kind": "ourRoam", "games": our_roam["games"], "confidence": our_roam["confidence"]})
     return {"lanes": lanes, "plan": plan, "counter": counter, "vision": vision, "headline": headline,
-            "headlineSample": ({"games": (focus or weak or lean)["games"], "confidence": (focus or weak or lean)["confidence"]}
-                               if headline else None),
-            "calls": calls[:3], "timeline": timeline, "names": {"ours": names[0], "theirs": names[1]}}
+            "headlineSample": sample(lead) if lead else None, "jungle": allocation,
+            "calls": calls[:4], "watch": {call["kind"]: call["text"] for call in calls}, "timeline": timeline, "names": {"ours": names[0], "theirs": names[1]}}

@@ -128,7 +128,7 @@ class MacroStrategyTest(unittest.TestCase):
             macro.return_value = None
             app.full_state(state)
         macro.assert_called_once()
-        self.assertEqual(macro.call_args.args[-1], "red")
+        self.assertEqual(macro.call_args.args[8], "red")
 
     def test_game_plan_appears_for_ten_locks_and_uses_grid(self):
         app = App("http://127.0.0.1:8765", True, self.root, self.root / "grid.sqlite3")

@@ -1,5 +1,6 @@
 // Recording a game result, Right of Choice and moving on to the next game, in one panel.
 import {$, escapeHtml, teamLogo, titleCase, ui} from "./shared.mjs";
+import {openPrep} from "./prep.mjs";
 
 const reducedMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
 const CHOICES = {
@@ -78,7 +79,8 @@ function nextStep() {
     + "</span></div>";
   return '<p class="result-kicker">Game ' + (games.length + 1) + ' is ready</p>'
     + '<div class="next-sides">' + side(config.team, config.side) + side(config.opponent, theirSide) + "</div>"
-    + '<div class="result-foot"><p class="sample">' + scoreLine() + '</p><button type="button" class="button accent result-next" data-start>Start Game '
+    + '<div class="result-foot"><p class="sample">' + scoreLine() + '</p><button type="button" class="button subtle" data-review>Series review</button>'
+    + '<button type="button" class="button accent result-next" data-start>Start Game '
     + (games.length + 1) + '<span class="cta-arrow" aria-hidden="true"></span></button></div>';
 }
 
@@ -146,6 +148,11 @@ export function bindResult(operation) {
   $("#resultBody").addEventListener("click", event => {
     const target = event.target.closest("button");
     if (!target || target.disabled || !ui.result) return;
+    if (target.hasAttribute("data-review")) {
+      $("#resultDialog").close();
+      openPrep("review");
+      return;
+    }
     if (target.dataset.winner) {
       panel.winner = target.dataset.winner;
       renderResult();

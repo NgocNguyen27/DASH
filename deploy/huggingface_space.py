@@ -5,7 +5,9 @@ Sign in first with `hf auth login` (a token with write access), then run from th
     python deploy/huggingface_space.py --space your-name/DASH
 
 The Space receives the Dockerfile, the app code and the built data listed in .dockerignore. Raw GRID files are never
-uploaded. Add a Space secret LEDAR_ACCOUNTS, such as {"coach": "...", "judge-demo": "..."}, to create
+uploaded, but the built data is derived from them, and the GRID starter license forbids re-hosting such derivatives
+for third parties. The Space is therefore private unless you pass --public --data-permission-confirmed, which you
+should only do with written permission from the organizers. Add a Space secret LEDAR_ACCOUNTS, such as {"coach": "...", "judge-demo": "..."}, to create
 sign-in accounts at startup.
 """
 
@@ -76,15 +78,24 @@ def space_host(api, repo_id):
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--space", required=True, help="Space ID, such as your-name/DASH.")
-    parser.add_argument("--private", action="store_true", help="Create the Space as private.")
+    parser.add_argument("--public", action="store_true",
+                        help="Make the Space, including its built GRID data, public. Needs --data-permission-confirmed.")
+    parser.add_argument("--data-permission-confirmed", action="store_true",
+                        help="Confirm that you hold written permission to share the GRID-derived data publicly.")
     parser.add_argument("--github", default="https://github.com/NgocNguyen27/DASH")
     args = parser.parse_args()
+    if args.public and not args.data_permission_confirmed:
+        parser.error("a public Space exposes GRID-derived data, which the starter license forbids. "
+                     "Add --data-permission-confirmed only if the organizers gave you written permission.")
     try:
         from huggingface_hub import HfApi
     except ImportError:
         raise SystemExit("Install the Hugging Face client first: python -m pip install -U huggingface_hub") from None
     api = HfApi()
-    api.create_repo(args.space, repo_type="space", space_sdk="docker", private=args.private, exist_ok=True)
+    api.create_repo(args.space, repo_type="space", space_sdk="docker", private=not args.public, exist_ok=True)
+    # exist_ok leaves an existing Space's visibility alone, so refuse to upload the data to one that is already public.
+    if not args.public and not api.space_info(args.space).private:
+        raise SystemExit(f"{args.space} is public. Make it private in its settings, then run this again.")
     origin = space_host(api, args.space)
     settings = {"LEDAR_PUBLIC_ORIGIN": origin, "LEDAR_TRUST_PROXY": "1",
                 "LEDAR_FRAME_ANCESTORS": "https://huggingface.co"}

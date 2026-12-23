@@ -65,6 +65,7 @@
     </div>
     <div id="seriesList"></div>
   </section>
+  <div id="startupStatus" class="shell startup-status" role="status">Loading DASH… If this message stays, reload the page.</div>
   <div id="startupError" class="shell" role="alert" hidden></div>
   <main id="draftScreen" class="series-workspace" hidden>
     <button type="button" id="seriesMenuBackdrop" aria-label="Close games panel" tabindex="-1" hidden></button>
@@ -80,6 +81,7 @@
         <div id="preferenceStatus" class="preference-status" aria-live="polite"></div>
       </section>
       <div class="sidebar-dock">
+        <button type="button" id="prepButton" class="button dock-button" aria-label="Match prep"><span class="dock-icon prep-icon" aria-hidden="true">☰</span><span class="dock-label">Match prep</span></button>
         <nav id="draftTools" class="sidebar-tools" aria-label="Draft tools">
           <button type="button" class="button dock-button" data-tool="0" aria-label="Branches"><span class="dock-icon branch-icon" aria-hidden="true"></span><span class="dock-label">Branches</span></button>
           <button type="button" class="button dock-button" data-tool="1" aria-label="Compare"><span class="dock-icon compare-icon" aria-hidden="true">⇄</span><span class="dock-label">Compare</span></button>
@@ -129,7 +131,7 @@
             <button type="button" id="retryAnalysis" class="button subtle">Retry analysis</button>
           </div>
           <div class="draft-score-frame">
-          <div id="draftScoreSkeleton" class="score-skeleton" aria-label="Calculating draft edge" role="status">
+          <div id="draftScoreSkeleton" class="score-skeleton" aria-label="Calculating draft score" role="status">
             <div class="score-skeleton-labels" aria-hidden="true"><i></i><i></i></div>
             <i class="score-skeleton-bar" aria-hidden="true"></i>
             <i class="score-skeleton-note" aria-hidden="true"></i><i class="score-skeleton-drivers" aria-hidden="true"></i>
@@ -142,7 +144,6 @@
           </div>
           <div id="draftScoreBar" class="score-bar" role="img"><span id="draftScoreFill"></span></div>
           <p id="draftScoreNote" class="score-note"><strong id="draftScoreFavored"></strong><span id="draftScoreStage"></span></p>
-          <p id="draftScoreDrivers" class="score-drivers"></p>
           <section id="matchOutlook" class="match-outlook" aria-labelledby="matchOutlookTitle" hidden>
             <h3 id="matchOutlookTitle">Win outlook</h3>
             <dl class="outlook-grid" aria-live="polite">
@@ -275,20 +276,29 @@
               <option value="combined">Pick packages</option>
             </optgroup>
           </select><small>Why? shows available strategy evidence and pick packages. Only the selected experiment adds them to the score.</small></label>
-          <label class="full">Our comfort champions <span class="muted">(optional)</span><input name="comfort" placeholder="Azir, Vi, Rakan"></label>
-          <label class="full">Planned pick to protect <span class="muted">(optional)</span><input name="plannedPick" placeholder="Champion name"></label>
         </div>
       </div>
       <div class="form-error" id="settingsError" role="alert"></div>
       <div class="dialog-foot"><button type="button" class="button ghost close-dialog">Cancel</button><button type="submit" class="button accent" id="saveSettings">Save settings</button></div>
     </form>
   </dialog>
+  <dialog id="prepDialog" aria-labelledby="prepTitle">
+    <div class="dialog-head">
+      <div><h2 id="prepTitle">Match prep</h2><p id="prepSubtitle"></p></div>
+      <button type="button" class="button ghost close-dialog" aria-label="Close match prep">×</button>
+    </div>
+    <div id="prepTabs" class="plan-tabs" role="tablist" aria-label="Match prep sections"></div>
+    <div id="prepBody" class="prep-body" role="tabpanel" tabindex="0"></div>
+    <ul id="prepOptions" role="listbox" aria-label="Champions" popover="manual" tabindex="-1"></ul>
+  </dialog>
+  <section id="printSheet" class="print-sheet" aria-hidden="true"></section>
   <dialog id="gamePlanDialog" aria-labelledby="gamePlanDialogTitle">
     <div class="dialog-head">
       <div><h2 id="gamePlanDialogTitle">Game plan</h2><p id="gamePlanSubtitle"></p></div>
       <div class="plan-export">
         <button type="button" id="copyBriefing" class="button subtle">Copy briefing</button>
         <button type="button" id="downloadBriefing" class="button subtle">Download</button>
+        <button type="button" id="printBriefs" class="button subtle">Print player sheet</button>
         <button type="button" class="button ghost close-dialog" aria-label="Close game plan">×</button>
       </div>
     </div>

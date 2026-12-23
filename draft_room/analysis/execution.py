@@ -3,13 +3,13 @@ from draft_room.analysis.composition import (ACCESS, CLEAR, DPS, FOLLOW, FRONT, 
                                               INCOME, MARKSMEN, POKE, SIDE, START, evaluate)
 
 STRENGTH = {
-    "follow": "The opener has separate follow-up.",
-    "protect": "Protection is available for a scaling carry.",
-    "siege": "Multiple ranged threats can contest an entrance.",
-    "split": "A side threat can push while another champion clears mid.",
-    "dive": "Multiple champions can reach the same backline.",
-    "front": "The frontline can buy time for sustained damage.",
-    "antiDive": "A defensive cooldown can interrupt their dive.",
+    "follow": "The engage has a second champion ready to follow it.",
+    "protect": "A scaling carry has someone to protect them.",
+    "siege": "Several long-range champions can hold an entrance.",
+    "split": "One champion can push a side lane while another clears mid.",
+    "dive": "Two or more champions can reach the backline together.",
+    "front": "A front line buys time for steady damage.",
+    "antiDive": "A defensive cooldown can stop a dive.",
 }
 
 RISK = {
@@ -63,6 +63,28 @@ def projected_read(ours, theirs):
     read = evaluate(frozenset(ours), frozenset(theirs))
     return {"plan": read.plan, "strength": STRENGTH[read.strengths[0]] if read.strengths else "",
             "risk": RISK[read.risks[0]] if read.risks else "", "locks": len(ours) + len(theirs)}
+
+
+# How each draft score factor reads in words, for the side it favors.
+FACTOR_WORDS = {
+    "Player comfort": "Player records on these champions",
+    "Champion form": "Recent results of these champions",
+    "Patch form": "Results of these champions on this patch",
+    "Known pairings": "Known champion pairings",
+    "Team familiarity": "How often the team plays these champions",
+    "Targeted bans": "Bans on the other team's usual picks",
+    "Composition": "Role, engage and damage coverage",
+}
+
+
+def score_strengths(score):
+    """The largest draft score factors in words, as (ours, theirs). Factors describe the projected final
+    draft, so they wait until it is the real one."""
+    ours, theirs = [], []
+    for driver in score["drivers"] if score and not score["projected"] else []:
+        if words := FACTOR_WORDS.get(driver["label"]):
+            (ours if driver["points"] > 0 else theirs).append(f"{words} favor this team.")
+    return ours, theirs
 
 
 def assignments(picks, catalog, roles):

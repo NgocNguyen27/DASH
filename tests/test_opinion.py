@@ -91,13 +91,14 @@ class ReadTests(unittest.TestCase):
         self.assertEqual(points["Joint results lag."], -.2)
         self.assertEqual(points["Team familiarity"], .5)
 
-    def test_champion_reasons_lead_the_forecast_closes_and_costs_are_trade_offs(self):
+    def test_popularity_is_not_a_reason_and_costs_are_trade_offs(self):
         read = self.read(self.option())
         labels = [row["label"] for row in read["strengths"]]
         # The forecast adds the most points here, but champion-specific reasons come first.
         self.assertEqual(labels[0], "Team familiarity")
-        self.assertEqual(labels[-1], "Draft forecast")
-        forecast = read["strengths"][-1]["text"]
+        # Popularity is reported on its own, never as a reason.
+        self.assertNotIn("Draft forecast", labels)
+        forecast = read["popularity"]
         self.assertIn("The most likely pick", forecast)
         self.assertIn("Cloud9 Kia's own drafts", forecast)
         self.assertIn("20/160", forecast)
@@ -147,7 +148,7 @@ class ReadTests(unittest.TestCase):
 
     def test_weak_forecasts_are_not_reasons(self):
         read = self.read(self.option(contextRank=9, demandPoints=-.3))
-        self.assertNotIn("Draft forecast", [row["label"] for row in read["strengths"]])
+        self.assertEqual(read["popularity"], "")
         self.assertIn("Rare at this slot", [row["label"] for row in read["risks"]])
 
 

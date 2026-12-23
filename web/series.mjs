@@ -1,6 +1,7 @@
 import {$, champName, escapeHtml, portrait, showNotice, teamLogo, ui} from "./draft/shared.mjs";
 import {openSettings} from "./draft/settings.mjs";
 import {offerTour} from "./draft/tour.mjs";
+import {markPrepForNewSeries} from "./draft/prep.mjs";
 
 const TRASH_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h16M10 11v6M14 11v6'
   + 'M6 7l1 12a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2l1-12M9 7V4h6v3"/></svg>';
@@ -88,6 +89,8 @@ export function bindSeries(api, mountDraft) {
         <button type="button" class="series-delete" data-delete-series="${escapeHtml(row.id)}"
           aria-label="Delete series ${escapeHtml(row.team)} vs ${escapeHtml(row.opponent)}" title="Delete series">${TRASH_ICON}</button></div>`;
       item.dataset.series = row.id;
+      // A focused card shows at once. The class stays, because losing focus must not replay the entry animation.
+      item.addEventListener("focusin", () => item.classList.add("arrived"), {once: true});
       return item;
     }));
   }
@@ -207,6 +210,7 @@ export function bindSeries(api, mountDraft) {
     create(config) {
       run(async () => {
         const result = await api("/api/series/create", {config});
+        markPrepForNewSeries();
         window.location.assign("/series/" + encodeURIComponent(result.seriesId));
       }, $("#settingsError"), $("#saveSettings"), "Starting…");
     },

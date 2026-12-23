@@ -107,8 +107,7 @@ export function openSettings(config, creating = false) {
   showSettingsTab("match");
   $("#saveSettings").textContent = creating ? "Start series" : "Save settings";
   for (const field of ["team","opponent","side","first","format","rules"]) form.elements[field].value = config[field];
-  for (const field of ["comfort","disabled"]) form.elements[field].value = config[field].map(champName).join(", ");
-  form.elements.plannedPick.value = config.plannedPick ? champName(config.plannedPick) : "";
+  form.elements.disabled.value = config.disabled.map(champName).join(", ");
   form.elements.fearless.checked = config.fearless;
   form.elements.rankingMode.value = rankingMode(config);
   populateTeamChoices(form, config);
@@ -175,11 +174,7 @@ export function bindSettings(operation, createSeries) {
       config.fearless = form.elements.fearless.checked;
       applyRanking(config, config.rankingMode);
       delete config.rankingMode;
-      config.comfort = readChampionList(config.comfort);
       config.disabled = readChampionList(config.disabled);
-      const planned = readChampionList(config.plannedPick);
-      if (planned.length > 1) throw new Error("Choose one planned pick to protect.");
-      config.plannedPick = planned[0] || "";
       if (form.dataset.creating === "true") createSeries(config);
       else operation({type:"settings", config}, () => $("#settingsDialog").close(), $("#settingsError"));
     } catch (error) { $("#settingsError").textContent = error.message; }

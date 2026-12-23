@@ -40,7 +40,7 @@ class SeriesLibraryTests(unittest.TestCase):
             self.library.load(self.other, key)
         self.assertEqual(error.exception.status, 404)
         self.assertEqual(self.library.list(self.owner)[0]["phase"], "Game 1 · First bans")
-        state["config"]["plannedPick"] = "Azir"
+        state["config"]["plannedPicks"] = ["Azir"]
         self.assertEqual(self.library.save(self.owner, key, 0, state), 1)
         self.assertEqual(Library(self.path).load(self.owner, key), (state, 1))
         with self.assertRaises(LibraryError) as error:

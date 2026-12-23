@@ -9,11 +9,17 @@ def picks(actions, side):
     return [a["id"] for a in actions if a["kind"] == "pick" and a["side"] == side]
 
 
-def live_plans(ours, theirs, ally_roles, enemy_roles, catalog):
+def live_plans(ours, theirs, ally_roles, enemy_roles, catalog, factors=((), ())):
+    """Each team's plan for its locked picks. `factors` adds score factors that favor (our team, theirs)."""
     a = next(iter(ally_roles.plans(ours)), {})
     b = next(iter(enemy_roles.plans(theirs)), {})
-    return [{"locks": len(team), **(game_plan(team, rival, roles, opposite, catalog) if len(team) >= 2 else {})}
-            for team, rival, roles, opposite in ((ours, theirs, a, b), (theirs, ours, b, a))]
+    plans = []
+    for team, rival, roles, opposite, extra in ((ours, theirs, a, b, factors[0]), (theirs, ours, b, a, factors[1])):
+        plan = game_plan(team, rival, roles, opposite, catalog) if len(team) >= 2 else {}
+        if plan:
+            plan["strengths"] = [*plan["strengths"], *extra]
+        plans.append({"locks": len(team), **plan})
+    return plans
 
 
 def opponent_view(state):
@@ -21,8 +27,8 @@ def opponent_view(state):
     return {
         **state,
         "config": {**config, "team": config["opponent"], "opponent": config["team"],
-                   "side": other(config["side"]), "comfort": [], "plannedPick": "",
-                   "preferredComposition": ""},
+                   "side": other(config["side"]), "comfort": [], "plannedPicks": [],
+                   "preferredComposition": "", "readiness": {}, "notes": {"plan": "", "champions": {}}},
         "games": [{**game, "side": other(game["side"]),
                    "winner": "them" if game["winner"] == "us" else "us"} for game in state["games"]],
     }

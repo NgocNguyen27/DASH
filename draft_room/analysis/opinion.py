@@ -75,6 +75,10 @@ def lane_matchups(cid, role, theirs, their_lanes, scouting, catalog):
     return rows
 
 
+def games_text(count):
+    return f"{count} recent game{'' if count == 1 else 's'}"
+
+
 def player_fit(cid, role, pools):
     """The acting team's player in this role, and how often they played the champion."""
     if not role or not pools:
@@ -219,7 +223,7 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
         contribution = reason_points(option)
         # A Fearless gain or cost line counts only when the Fearless term is weighted at all.
         fearless = option.get("fearlessPoints") or 0
-        signs = {"Fearless gain": abs(fearless), "Fearless cost": -abs(fearless),
+        signs = {"Readiness": option.get("readinessPoints") or 0, "Fearless gain": abs(fearless), "Fearless cost": -abs(fearless),
                  "Later pick effect": option.get("laterRankPoints") or 0}
         for entry in option.get("cardReasons", []):
             if entry["label"] == "Win rate" or (entry["label"] in signs and not signs[entry["label"]]):
@@ -333,7 +337,7 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
             add(risks, "Composition gap", "Still missing " + " and ".join(missing) + " after this pick.")
         fit = player_fit(cid, role, pools.get("team"))
         if fit and fit["games"]:
-            add(strengths, "Player pool", f"{fit['name']} ({role}) played it in {fit['games']} recent games.")
+            add(strengths, "Player pool", f"{fit['name'].strip()} ({role}) played it in {games_text(fit['games'])}.")
         elif fit and fit["appearances"] >= POOL_MINIMUM:
             add(risks, "Player pool", f"{fit['name']} ({role}) has no recorded games on {name} "
                 f"in {fit['appearances']} recent appearances.", 2)
@@ -351,7 +355,7 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
             add(risks, "Role filled", f"{settings['opponent']} already covers the lanes {name} usually plays.")
         fit = player_fit(cid, role, pools.get("opponent"))
         if fit and fit["games"]:
-            add(strengths, "Player pool", f"Their {role} {fit['name']} played it in {fit['games']} recent games.")
+            add(strengths, "Player pool", f"Their {role} {fit['name'].strip()} played it in {games_text(fit['games'])}.")
         ours_count, our_games = home["picks"].get(cid, 0), home["games"]
         if our_games and ours_count / our_games >= .12:
             add(risks, "Own priority", f"{settings['team']} also picked it in {ours_count}/{our_games} games. "
@@ -366,15 +370,15 @@ def build_opinion(cid, turn, focused, shown, score, ours, theirs, ally, rival, s
     listed = {row["text"] for row in (*strengths, *risks)}
     record = next((entry["text"] for entry in (option or {}).get("cardReasons", [])
                    if entry["label"] == "Win rate" and entry["text"] not in listed), "")
-    # Champion-specific reasons first, strongest first. The draft forecast often adds the most points, but it
-    # says what teams usually do rather than why this champion fits, so it closes the list and is never cut.
-    forecast = [row for row in strengths if row["label"] == "Draft forecast"]
-    reasons = sorted((row for row in strengths if row["label"] != "Draft forecast"), key=lambda row: -row["points"])
-    strengths = reasons[:5 - len(forecast)] + forecast
+    # The draft forecast often adds the most points, but it says what teams usually do rather than why this
+    # champion fits, so it is reported as popularity and never as a reason.
+    popularity = next((row["text"].strip() for row in strengths if row["label"] == "Draft forecast"), "")
+    strengths = sorted((row for row in strengths if row["label"] != "Draft forecast"), key=lambda row: -row["points"])[:5]
     risks.sort(key=lambda row: -row["weight"])
     return {"id": cid, "kind": kind, "side": turn["side"], "phase": turn["phase"], "team": settings["team"],
             "opponent": settings["opponent"], "role": role, "verdict": verdict,
-            "strengths": strengths, "risks": risks[:5], "matchups": matchups, "player": fit,
+            "note": ((settings.get("notes") or {}).get("champions") or {}).get(cid, ""),
+            "strengths": strengths, "popularity": popularity, "risks": risks[:5], "matchups": matchups, "player": fit,
             "record": record, "rank": rank, "considered": considered, "gap": gap,
             "draftDelta": (option or {}).get("draftDelta"), "bestDelta": (best or {}).get("draftDelta"),
             "best": best["id"] if best else None, "tagline": (option or {}).get("tagline", ""),

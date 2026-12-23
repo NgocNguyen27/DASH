@@ -79,8 +79,8 @@ class GamePatternTest(unittest.TestCase):
         self.assertIn("same bot duos", bot["scope"])
         self.assertTrue(result["headline"].startswith("Consider playing around top lane"))
         titles = [card["title"] for card in result["plan"]]
-        self.assertIn("Possible focus: play around top lane", titles)
-        self.assertIn("Protect bot duo", titles)
+        self.assertEqual([(row["call"], row["lane"]) for row in result["jungle"]],
+                         [("play", "Top"), ("cover", "Bot"), ("leave", "Mid")])
         self.assertIn("Keep Lulu with Jinx", titles)
         enemy = next(card for card in result["counter"] if card["title"].startswith("Track their"))
         self.assertEqual(enemy["title"], "Track their Sejuani: early lane presence")

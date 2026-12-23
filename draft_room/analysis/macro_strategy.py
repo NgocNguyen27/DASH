@@ -7,6 +7,7 @@ from draft_room.analysis.draft_strategy import (
 )
 from draft_room.analysis.execution import game_plan
 from draft_room.analysis.game_patterns import analyze_patterns, newest, newest_first, span_text
+from draft_room.analysis.player_briefs import build_briefs
 from draft_room.domain.champions import ENGAGE, FRONTLINE, ROLES
 
 ARCHETYPES = {
@@ -201,7 +202,8 @@ def reconcile(patterns, wins, losses):
                                     "other way and has more direct evidence.")
 
 
-def analyze_macro(archive, ours, opponents, our_plan, their_plan, catalog, source, teams=("", ""), side=None):
+def analyze_macro(archive, ours, opponents, our_plan, their_plan, catalog, source, teams=("", ""), side=None,
+                  alone=None):
     ordered = newest_first(archive) if archive else []
     own = comparable_drafts(archive or [], ours, our_plan, catalog, ordered=ordered)
     rival = comparable_drafts(archive or [], opponents, their_plan, catalog, ordered=ordered)
@@ -209,16 +211,18 @@ def analyze_macro(archive, ours, opponents, our_plan, their_plan, catalog, sourc
     losses = [entry for entry in own if not entry[0]["win"]]
     rival_wins = [entry for entry in rival if entry[0]["win"]]
     rival_losses = [entry for entry in rival if not entry[0]["win"]]
-    patterns = analyze_patterns(archive, our_plan, their_plan, catalog, teams, side) if archive else None
+    patterns = analyze_patterns(archive, our_plan, their_plan, catalog, teams, side, alone) if archive else None
     win_cards = recommendations(wins, losses, WIN_PATTERNS, "wins")
     loss_cards = recommendations(losses, wins, LOSS_PATTERNS, "losses")
     reconcile(patterns, win_cards, loss_cards)
+    composition = game_plan(ours, opponents, our_plan, their_plan, catalog)
     return {"source": "grid" if archive is not None else "missing",
+            "briefs": build_briefs(patterns, composition["title"], our_plan, their_plan, catalog),
             "ours": summarize(own), "opponent": summarize(rival),
             "wins": win_cards,
             "losses": loss_cards,
             "warnings": recommendations(rival_wins or rival, rival_losses if rival_wins else [], WIN_PATTERNS,
                                         "opponent wins" if rival_wins else "opponent games", opposing=True),
-            "composition": game_plan(ours, opponents, our_plan, their_plan, catalog),
+            "composition": composition,
             "profiles": {"ours": composition_profile(ours), "opponent": composition_profile(opponents)},
             "patterns": patterns}

@@ -52,8 +52,10 @@ export function teamComposition(key, picks, state) {
     <section class="card team-flyout-panel composition-flyout" aria-label="${label}">
       <h3>${label}</h3>
       ${note(plan?.title ? plan.title + " · " + plan.execution + " execution difficulty" : summary)}
-      ${plan?.strengths?.length ? note(plan.strengths[0]) : ""}
-      ${plan?.risks?.length ? risk(plan.risks[0]) : ""}
+      ${plan?.title ? `<h4>Strengths</h4>` + (plan.strengths.length
+        ? `<ul class="composition-strengths">${plan.strengths.map(text => `<li>${esc(text)}</li>`).join("")}</ul>`
+        : note("No clear strength in the locked picks yet.")) : ""}
+      ${plan?.risks?.length ? (index ? "<h4>Main risk, from their side</h4>" : "<h4>Main risk</h4>") + risk(plan.risks[0]) : ""}
       <h4>Composition checklist</h4><ul class="composition-checklist">${checklist}</ul>
       ${openRoles ? note(openRoles.length ? "Open roles · " + openRoles.join(", ") : "All five roles covered.") : ""}
     </section>
@@ -180,10 +182,10 @@ function comparison(rows) {
     const row = rows[index], other = rows[i ? left : right];
     const {moves,ours,theirs} = row.branches[0];
     const reply = moves.find(m => m.side !== config.side);
-    const cost = config.plannedPick === row.id ? "Removes our planned pick." :
-      config.comfort.includes(row.id) ? "Removes one of our comfort picks." : "";
+    const cost = config.plannedPicks.includes(row.id) ? "Removes a pick we want to protect." :
+      Object.values(config.readiness || {}).some(marked => marked[row.id] === "ready") ? "Removes a pick we marked ready." : "";
     return `<article>${tabs(i ? "Second option" : "First option", rows, index, i ? "right" : "left")}
-      <h3>Draft edge change</h3><strong>${row.draftDelta == null ? "Unavailable" : signedPoints(row.draftDelta)}</strong>
+      <h3>Draft score change</h3><strong>${row.draftDelta == null ? "Unavailable" : signedPoints(row.draftDelta)}</strong>
       ${note("Ranking " + signedPoints(row.rankScore,2))}
       <h3>${esc(row.banRole || row.primaryLane || "Flex")} · Team pick history</h3>${note("Us " + sample(row.usage[0]) + " · Them " + sample(row.usage[1]))}
       ${ban ? `${playerUsage("opponent",row.id)}<h3>Ban cost</h3>${playerUsage("team",row.id)}${risk(cost)}
@@ -274,7 +276,7 @@ function setFlyout(flyout, open, pinned = false) {
     {opacity: 1, transform: "none", filter: "blur(0)"}], {duration: 300, easing: "cubic-bezier(.22,1,.36,1)"});
 }
 
-// Team popups open toward the middle of the board. Beside the Draft edge box, ours lines up with
+// Team popups open toward the middle of the board. Beside the Draft score box, ours lines up with
 // its left edge and the opponent's with its right edge, both at its top. Stacked layouts open
 // below (or above) the trigger instead.
 function positionFlyout(flyout) {

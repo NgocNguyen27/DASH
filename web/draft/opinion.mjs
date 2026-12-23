@@ -55,7 +55,7 @@ function verdictMarkup(opinion) {
     facts.push("Engine rank #" + opinion.rank + (opinion.considered ? " of " + opinion.considered + " scored" : ""));
   }
   if (opinion.draftDelta != null) {
-    facts.push("Draft edge " + signedPoints(opinion.draftDelta)
+    facts.push("Draft score " + signedPoints(opinion.draftDelta)
       + (opinion.bestDelta != null && opinion.best ? " · " + (opinion.rank === 1 ? "next best " : "engine's top ") + champName(opinion.best)
         + " " + signedPoints(opinion.bestDelta) : ""));
   }
@@ -69,6 +69,7 @@ function verdictMarkup(opinion) {
 export function readMarkup(opinion, {alternatives = true} = {}) {
   const pick = opinion.kind === "pick";
   return verdictMarkup(opinion)
+    + (opinion.note ? '<p class="rec-note"><strong>Coach note</strong> ' + escapeHtml(opinion.note) + "</p>" : "")
     + '<div class="opinion-columns"><section class="opinion-section" data-tone="good"><h3>'
     + (pick ? "Why it works" : "Why ban it") + '</h3>'
     + list(opinion.strengths, "No clear advantage in the evidence.") + '</section>'
@@ -77,6 +78,8 @@ export function readMarkup(opinion, {alternatives = true} = {}) {
     + matchupRows(opinion.matchups)
     + (opinion.record ? '<section class="opinion-section"><h3>Win record</h3><p class="sample">'
       + escapeHtml(opinion.record) + '</p></section>' : "")
+    + (opinion.popularity ? '<section class="opinion-section"><h3>How common it is</h3><p class="sample">'
+      + escapeHtml(opinion.popularity) + ' This counts toward the rank, but it is not a reason the champion fits.</p></section>' : "")
     + (alternatives ? alternativeRows(opinion) : "");
 }
 

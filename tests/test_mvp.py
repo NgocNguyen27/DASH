@@ -220,7 +220,7 @@ class DraftTest(unittest.TestCase):
         self.assertNotIn("Vex", {row["id"] for row in initial})
 
         result = self.app.draft({"state": state, "operation": {
-            "type": "settings", "config": {"plannedPick": "Cassiopeia"},
+            "type": "settings", "config": {"plannedPicks": ["Cassiopeia"]},
         }}, "")
         ban = next(row for row in result["analysis"]["recommendations"] if row["id"] == "Vex")
         self.assertGreater(ban["strategyPoints"], 0)
@@ -240,7 +240,7 @@ class DraftTest(unittest.TestCase):
                                               "Vex": {"Mid": 20}, "Xayah": {"Bot": 80}}}
         self.app.rank_policies = {"ban": LEGACY, "pick": {**LEGACY, "draft": 0, "fearless": 0}}
         state = default_state()
-        state["config"].update(source="grid", plannedPick="Cassiopeia")
+        state["config"].update(source="grid", plannedPicks=["Cassiopeia"])
         state["historicalPatch"] = ""
 
         for kind, actual in (("ban", "Vex"), ("pick", "Cassiopeia")):
@@ -326,7 +326,7 @@ class DraftTest(unittest.TestCase):
 
     def test_strategy_explains_flex_protection_pool_pressure_and_low_support(self):
         config = default_state()["config"]
-        config["plannedPick"] = "Cassiopeia"
+        config["plannedPicks"] = ["Cassiopeia"]
         evidence = {
             "archive": {"Cassiopeia": {"Mid": 72, "Bot": 2}, "Leblanc": {"Mid": 29}, "Vex": {"Mid": 8}},
             "teams": {"flyquest": {"Leblanc": {"Mid": 6}, "Orianna": {"Mid": 4}}},

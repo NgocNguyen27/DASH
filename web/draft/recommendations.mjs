@@ -82,21 +82,19 @@ function cardReason(label, text, context = false) {
     + (context ? ' <span class="rec-context">(context)</span>' : '') + '</span>';
 }
 
-// The three strongest champion-specific reasons, then lines kept when they rank lower: what the pick adds to
-// the coach's preferred composition, a lane swap the pick also allows (its trade-offs are listed on the
-// card) and the player line (who plays the champion matters to a coach even though it is not a ranking
-// term). The draft forecast comes last.
-const KEPT_LINES = ["Preferred plan", "Swap option", "Player pool"];
+// A card shows three reasons. Lines that matter to a coach even when they rank lower take a place first: what
+// the pick adds to the preferred composition, a lane swap it also allows, and who plays it. Why? has them all.
+const KEPT_LINES = ["Readiness", "Preferred plan", "Swap option", "Player pool"];
+// A read on the revealed lane opponent says more than general evidence, so it takes the first open line.
+const LANE_READS = ["Lane edge", "Good matchup"];
+const CARD_REASONS = 3;
 
 function cardStrengths(strengths) {
-  const forecast = strengths.find(item => item.label === "Draft forecast");
-  const reasons = strengths.filter(item => item !== forecast);
-  const top = reasons.slice(0, 3);
-  for (const label of KEPT_LINES) {
-    const kept = reasons.find(item => item.label === label);
-    if (kept && !top.includes(kept)) top.push(kept);
-  }
-  return forecast ? [...top, forecast] : top;
+  const kept = strengths.filter(item => KEPT_LINES.includes(item.label)).slice(0, CARD_REASONS - 1);
+  const others = strengths.filter(item => !kept.includes(item));
+  const lane = others.filter(item => LANE_READS.includes(item.label));
+  const rest = [...lane, ...others.filter(item => !lane.includes(item))].slice(0, CARD_REASONS - kept.length);
+  return strengths.filter(item => kept.includes(item) || rest.includes(item));
 }
 
 // The card shows the same read as the Why? Overview, cut to fit: verdict, best reasons, every trade-off.
@@ -105,20 +103,19 @@ function renderCardRead(row) {
   if (!read) return renderCardReasons(row.cardReasons);
   const group = (tone, title, items) => items.length ? '<div class="rec-group" data-tone="' + tone + '"><span class="rec-group-title">'
     + title + '</span>' + items.map(item => cardReason(item.label, item.text)).join("") + '</div>' : "";
-  // Below the read: the win rate, the projected plan and line, and every context note the read did not list.
-  // "(context)" follows the engine's own flag: shown for information, with no weight in this option's rank.
+  // Below the read: the win rate, how common the move is, and the possible line. Other notes are in Why?.
   const listed = new Set([...read.strengths, ...read.risks].map(item => item.text));
-  const extras = [...(row.cardReasons || [])].sort((a, b) => reasonWeight(a) - reasonWeight(b))
-    .filter(entry => (entry.context || entry.label === "Possible line" || entry.label === "Projected plan")
-      && entry.label !== "Win rate" && !listed.has(entry.text));
+  const extras = (row.cardReasons || []).filter(entry => entry.label === "Possible line" && !listed.has(entry.text));
   const win = (row.cardReasons || []).find(entry => entry.label === "Win rate");
   const rank = read.rank && read.verdict.level !== "flex" ? '<span class="rec-rank">Engine rank #' + read.rank + '</span>' : "";
   return '<div class="rec-verdict-line"><span class="rec-verdict" data-tone="' + (VERDICT_TONES[read.verdict.level] || "mixed")
     + '" title="' + escapeHtml(read.verdict.text) + '">' + escapeHtml(read.verdict.label) + '</span>' + rank + '</div>'
+    + (read.note ? '<p class="rec-note"><strong>Coach note</strong> ' + escapeHtml(read.note) + "</p>" : "")
     + group("good", read.kind === "pick" ? "Why it works" : "Why ban it", cardStrengths(read.strengths))
     + group("risk", "Trade-offs", read.risks.slice(0, 3))
     + (read.risks.length ? "" : '<span class="rec-reason rec-clear">No clear trade-off in the evidence.</span>')
     + (win && !listed.has(win.text) ? cardReason(win.label, win.text, win.context) : "")
+    + (read.popularity ? cardReason("How common", read.popularity) : "")
     + extras.map(entry => cardReason(entry.label, entry.text, entry.context)).join("");
 }
 
@@ -456,8 +453,8 @@ export function showRecommendation(index, opponent = false) {
   const weights = row.finalWeights || {draft: row.rankWeights.draft, fit: row.rankWeights.shortlist};
   const {scored, advisory} = strategyEvidence(row, line);
   const totals = row.optionalFlex
-    ? line("Optional flex", null, "Draft Edge previews the champion pick. The lane plan is advisory.")
-    : line("Draft Edge contribution", row.draftRankPoints, row.draftDelta == null
+    ? line("Optional flex", null, "Draft score previews the champion pick. The lane plan is advisory.")
+    : line("Draft score contribution", row.draftRankPoints, row.draftDelta == null
     ? "Projection unavailable." : signedPoints(row.draftDelta) + " draft points × " + weights.draft + " weight.")
     + line("Draft fit and recent priorities", row.fitRankPoints,
       "Shortlist " + row.score.toFixed(2) + " ÷ " + row.shortlistScale + " × " + weights.fit + " weight.")
@@ -492,6 +489,7 @@ export function showRecommendation(index, opponent = false) {
       : "Adds " + row.preferenceNeeds.join(" and ") + " for " + ui.result.state.config.preferredComposition
         + ". Set in Composition preferences: +1.0 for a core piece of the plan, +0.5 for a supporting piece,"
         + " +0.25 for each further piece.") : "")
+    + (row.readinessPoints ? line("Readiness", row.readinessPoints, "Set by the coaching staff in Match prep.") : "")
     + line("Recommendation points", row.rankScore);
   const draftDrivers = row.swingDrivers.map(item => ({...item, detail: "Change in this factor after projecting the rest of the draft."}));
   const moves = list => list.map(m => titleCase(m.side) + " " + m.kind + " " + champName(m.id)).join(" → ");
@@ -517,7 +515,7 @@ export function showRecommendation(index, opponent = false) {
     list("GRID scouting evidence", row.scoutingReasons, "No GRID outcome evidence for this option.")],
     ["Ranking", '<section><h3>' + (row.optionalFlex ? "How to use this flex" : "How this option ranked")
       + '</h3><ul>' + totals + '</ul></section>'
-      + list("Draft Edge factors", draftDrivers, "No measurable factor change at the displayed precision.", 1)
+      + list("Draft score factors", draftDrivers, "No measurable factor change at the displayed precision.", 1)
       + list("Shortlist signals", row.shortlistReasons, "This option entered the shortlist on GRID scouting evidence.")
       + '<p class="sample">Small historical samples carry little or zero weight. Ranking adjustments are separate from the win outlook.</p>']);
   renderEvidenceTabs(groups);

@@ -9,6 +9,7 @@ import {bindTour} from "./draft/tour.mjs";
 import {bindOpinion, openOpinion, syncOpinion} from "./draft/opinion.mjs";
 import {bindSeries, renderSeriesGames} from "./series.mjs";
 import {startTitleMotion} from "./brand.mjs";
+import {bindPrep, offerPrep} from "./draft/prep.mjs";
 import {bindPreferences, renderPreferences} from "./draft/preferences.mjs";
 
 const ACTION_TIMEOUT = 30_000, ANALYSIS_TIMEOUT = 90_000;
@@ -208,6 +209,7 @@ const series = bindSeries(api, result => {
   showNotice();
   render();
   loadAnalysis();
+  offerPrep();
 });
 $("#retryAnalysis").addEventListener("click", retryAnalysis);
 $("#retryGamePlan").addEventListener("click", retryAnalysis);
@@ -217,6 +219,7 @@ bindCoaching();
 bindRecommendationTabs();
 bindResult(operation);
 bindPreferences(operation);
+bindPrep(api, operation);
 bindTour();
 startTitleMotion();
 bindOpinion(api, id => apply(id), showRecommendation);
@@ -279,6 +282,8 @@ async function start() {
   } catch (error) {
     $("#startupError").hidden = false;
     $("#startupError").textContent = "DASH could not load. " + error.message;
+  } finally {
+    $("#startupStatus").hidden = true;
   }
 }
 
