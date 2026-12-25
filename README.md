@@ -54,4 +54,6 @@ DASH isn't endorsed by Riot Games and doesn't reflect the views or opinions of R
 
 DASH was created under Riot Games' "Legal Jibber Jabber" policy using assets owned by Riot Games. Riot Games does not endorse or sponsor this project.
 
-Team names and logos belong to their respective organizations. Match data comes from GRID and is not included in this repository.
+Team names and logos belong to their respective organizations. Match data comes from the hackathon's GRID starter and is not included in this repository. GRID event files are © GRID eSports GmbH and Riot Games, Inc.; the rest of the starter is © Cloud9 Esports, Inc.
+
+The interface uses the [DM Sans](https://fonts.google.com/specimen/DM+Sans) and [Geist](https://fonts.google.com/specimen/Geist) fonts under the SIL Open Font License.

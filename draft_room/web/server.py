@@ -304,7 +304,7 @@ class Handler(BaseHTTPRequestHandler):
         ancestors = app.frame_ancestors or "'none'"
         self.send_header("Content-Security-Policy",
                          "default-src 'self'; img-src 'self' https://ddragon.leagueoflegends.com "
-                         "https://static.lolesports.com/teams/ https://pem.lol/api/assets/teams/; "
+                         "https://static.lolesports.com/teams/; "
                          "style-src 'self' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; "
                          f"frame-ancestors {ancestors}; base-uri 'none'; form-action 'self'")
         if app.secure:

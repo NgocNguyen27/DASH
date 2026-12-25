@@ -49,7 +49,8 @@ Accounts and saved series reset when the Space restarts.
 DASH is an unofficial fan project and is not endorsed by Riot Games, Cloud9 or JetBrains. DASH isn't endorsed by
 Riot Games and doesn't reflect the views or opinions of Riot Games or anyone officially involved in producing or
 managing Riot Games properties. Riot Games, and all associated properties are trademarks or registered trademarks of
-Riot Games, Inc. Match data comes from GRID. Team names and logos belong to their respective organizations.
+Riot Games, Inc. Match data © GRID eSports GmbH and Riot Games, Inc., and Cloud9 Esports, Inc. Team names and logos
+belong to their respective organizations.
 """
 
 
